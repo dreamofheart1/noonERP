@@ -53,13 +53,16 @@ class NoonSellerLabSyncServiceTest
                 + "sku_id bigint, site_code varchar(16), business_model varchar(24))");
         jdbc.execute("create table md_sku (id bigint auto_increment primary key, sku_code varchar(64))");
         jdbc.execute("create table md_warehouse (id bigint auto_increment primary key, warehouse_code varchar(64),"
-                + "site_code varchar(16), warehouse_name varchar(256), is_fbn int default 0)");
+                + "site_code varchar(16), warehouse_name varchar(256), is_fbn int default 0, status varchar(16) default 'ACTIVE')");
+        jdbc.execute("create table noon_fbn_warehouse_binding(site_code varchar(8) primary key, warehouse_id bigint, created_by varchar(128))");
         jdbc.execute("create table inv_stock_ledger (id bigint auto_increment primary key, sku_id bigint, warehouse_id bigint, site_code varchar(16),"
                 + "qty_available int default 0, qty_unsellable int default 0, qty_in_transit int default 0)");
+        jdbc.execute("create table noon_fbn_sync_run(site_code varchar(8), captured_at timestamp(3), db_started_at timestamp(3), row_count int, unique(site_code,captured_at))");
         jdbc.execute("create table noon_fbn_inventory_snapshot (id bigint auto_increment primary key, site_code varchar(8),"
                 + "partner_sku varchar(128), sku varchar(128), warehouse_code varchar(128), saleable int, non_saleable int,"
                 + "qty int, captured_at timestamp(3), source varchar(32), synced_at timestamp(3),"
                 + "constraint uk_fbn_snap unique(site_code,partner_sku,warehouse_code,captured_at))");
+        jdbc.execute("create table noon_sales_time_basis(site_code varchar(8),item_nr varchar(128),order_raw varchar(96),shipment_raw varchar(96),delivered_raw varchar(96),order_basis varchar(24),shipment_basis varchar(24),delivered_basis varchar(24),synced_at timestamp,primary key(site_code,item_nr))");
         jdbc.execute("create table noon_sales_item (id bigint auto_increment primary key, site_code varchar(8), item_nr varchar(128),"
                 + "partner_sku varchar(128), sku varchar(128), status varchar(64), fulfillment_model varchar(64),"
                 + "order_ts timestamp(3), shipment_ts timestamp(3), delivered_ts timestamp(3), price_amount decimal(18,4),"
@@ -96,19 +99,69 @@ class NoonSellerLabSyncServiceTest
     }
 
     @Test
+    void salesTimestampRejectsInvalidAndConvertsExplicitUtc()
+    {
+        service.persistSales("AE", List.of(
+                new SalesItemRow("AE", "time-z", "NM1", "Z1", "Delivered", "FBN", "2026-11-20T10:00:00Z", null, null, "1", "AED", null),
+                new SalesItemRow("AE", "time-invalid", "NM1", "Z1", "Delivered", "FBN", "bad-time", null, null, "1", "AED", null),
+                new SalesItemRow("AE", "time-naive", "NM1", "Z1", "Delivered", "FBN", "2026-11-20T10:00:00", "2026-11-20T11:00:00", "2026-11-20T12:00:00", "1", "AED", null)));
+        assertEquals(Timestamp.valueOf("2026-11-20 18:00:00"), jdbc.queryForObject("select order_ts from noon_sales_item where item_nr='time-z'", Timestamp.class));
+        assertNull(jdbc.queryForObject("select order_ts from noon_sales_item where item_nr='time-invalid'", Timestamp.class));
+        assertEquals(Timestamp.valueOf("2026-11-20 18:00:00"), jdbc.queryForObject("select order_ts from noon_sales_item where item_nr='time-naive'", Timestamp.class));
+        assertEquals("SAMPLE_UTC", jdbc.queryForObject("select order_basis from noon_sales_time_basis where item_nr='time-naive'", String.class));
+        assertEquals("UNKNOWN", jdbc.queryForObject("select shipment_basis from noon_sales_time_basis where item_nr='time-naive'", String.class));
+    }
+
+    @Test
+    void salesItemKeepsFullSuffixAndRepresentsOneUnit()
+    {
+        SalesItemRow row = new SalesItemRow("AE", "ORDER-2", "PSKU", "SKU", "Delivered", "FBN", null, null, null, null, null, null);
+        assertEquals("ORDER-2", row.itemNr());
+        assertEquals(1, row.getUnitQty());
+        assertEquals("ORDER", row.getOrderGroupHint());
+        com.fasterxml.jackson.databind.JsonNode json = new com.fasterxml.jackson.databind.ObjectMapper().valueToTree(row);
+        assertEquals(1, json.path("unitQty").asInt());
+        assertEquals("ORDER-2", json.path("itemNr").asText());
+        SalesItemRow standalone = new SalesItemRow("AE", "ORDER", "PSKU", "SKU", "Delivered", "FBN", null, null, null, null, null, null);
+        assertNull(standalone.getOrderGroupHint());
+    }
+
+    @Test
+    void duplicatePlatformRowsDoNotCommitAnIncompleteRun()
+    {
+        FbnInventoryRow row = new FbnInventoryRow("AE", "NM1", "Z1", "AUH01", 12, 2, 14);
+        assertThrows(IllegalStateException.class, () -> service.persistFbn("AE", List.of(row, row)));
+        assertEquals(0, jdbc.queryForObject("select count(*) from noon_fbn_sync_run", Integer.class));
+        assertEquals(0, jdbc.queryForObject("select count(*) from noon_fbn_inventory_snapshot", Integer.class));
+    }
+
+    @Test
+    void emptyLatestRunDoesNotResurrectPreviousStock()
+    {
+        service.persistFbn("AE", List.of(new FbnInventoryRow("AE", "NM1", "Z1", "AUH01", 12, 2, 14)));
+        try { Thread.sleep(5); } catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new IllegalStateException(e); }
+        service.persistFbn("AE", List.of());
+        assertEquals(0, service.compare("AE", 0, 50).rows().size());
+        assertEquals(2, jdbc.queryForObject("select count(*) from noon_fbn_sync_run where site_code='AE'", Integer.class));
+    }
+
+    @Test
     void fbnUpsertIsIdempotentAndCompareMarksMissingLedger()
     {
         Timestamp now = Timestamp.valueOf(LocalDateTime.now());
         service.persistFbn("AE", List.of(new FbnInventoryRow("AE", "NM1", "Z1", "AUH01", 12, 2, 14)));
+        try { Thread.sleep(5); } catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new IllegalStateException(e); }
         service.persistFbn("AE", List.of(new FbnInventoryRow("AE", "NM1", "Z1", "AUH01", 10, 2, 12)));
-        assertEquals(1, jdbc.queryForObject("select count(*) from noon_fbn_inventory_snapshot", Integer.class));
-        assertEquals(10, jdbc.queryForObject("select saleable from noon_fbn_inventory_snapshot", Integer.class));
+        assertEquals(2, jdbc.queryForObject("select count(*) from noon_fbn_inventory_snapshot", Integer.class));
+        assertEquals(10, jdbc.queryForObject("select saleable from noon_fbn_inventory_snapshot order by captured_at desc limit 1", Integer.class));
 
         jdbc.update("insert into md_warehouse(id,warehouse_code,site_code,warehouse_name,is_fbn) values "
                 + "(1,'FBN-AE','AE','AE FBN',1), (2,'LOCAL-AE','AE','AE Local',0)");
 
+        jdbc.update("insert into noon_fbn_warehouse_binding values ('AE',1,'test')");
         NoonSellerLabCompare cmp = service.compare("AE", 0, 50);
         assertEquals(1, cmp.rows().size());
+        assertEquals(1, cmp.total());
         assertNull(cmp.rows().get(0).systemAvailable(), "系统无台账记录必须显示未同步，不得当 0");
         assertEquals("系统无 FBN 仓台账记录（未发生入库/直发收货），不可比较，差异不代表丢货", cmp.rows().get(0).note());
 
@@ -119,6 +172,18 @@ class NoonSellerLabSyncServiceTest
         assertEquals(8, cmp2.rows().get(0).systemAvailable());
         assertEquals(2, cmp2.rows().get(0).officialSaleable() - cmp2.rows().get(0).systemAvailable());
         assertEquals("", cmp2.rows().get(0).note());
+        jdbc.update("insert into md_sku(id,sku_code) values (2,'UNMAPPED')");
+        jdbc.update("insert into inv_stock_ledger(sku_id,warehouse_id,site_code,qty_available,qty_unsellable,qty_in_transit) values (2,1,'AE',7,1,0)");
+        assertEquals(1, service.systemOnlyInventory("AE").size());
+        jdbc.update("insert into md_warehouse(id,warehouse_code,site_code,warehouse_name,is_fbn) values (3,'FBN-OTHER','AE','Other FBN',1)");
+        assertEquals(8, service.compare("AE", 0, 50).rows().get(0).systemAvailable());
+        jdbc.update("delete from noon_fbn_warehouse_binding where site_code='AE'");
+        assertNull(service.compare("AE", 0, 50).rows().get(0).systemAvailable());
+        assertThrows(IllegalArgumentException.class, () -> service.systemOnlyInventory("AE"));
+        jdbc.update("insert into noon_fbn_warehouse_binding values ('AE',1,'test')");
+        jdbc.update("delete from md_warehouse where id=3");
+        jdbc.update("insert into md_partner_sku(partner_sku,sku_id,site_code,business_model) values ('NM2',1,'AE','noon')");
+        assertNull(service.compare("AE", 0, 50).rows().get(0).systemAvailable());
     }
 
     @Test

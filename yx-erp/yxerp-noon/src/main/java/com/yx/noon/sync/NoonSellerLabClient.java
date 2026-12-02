@@ -66,6 +66,7 @@ public class NoonSellerLabClient
         List<FbnInventoryRow> rows = new ArrayList<>();
         int page = 1;
         int totalPages = 1;
+        Integer expectedTotalPages = null;
         while (page <= totalPages)
         {
             ObjectNode body = json.createObjectNode();
@@ -82,11 +83,19 @@ public class NoonSellerLabClient
             // 合法空结果必须有 data.fbn_inventory 数组 + pagination 结构；
             // 缺字段/类型错误视为平台响应异常，不能当空列表落库。
             if (!arr.isArray() || !pageInfo.isObject()
-                    || pageInfo.path("total_pages").isMissingNode()
-                    || pageInfo.path("page").isMissingNode())
+                    || !pageInfo.path("total_pages").isIntegralNumber()
+                    || !pageInfo.path("total_pages").canConvertToInt()
+                    || !pageInfo.path("page").isIntegralNumber()
+                    || !pageInfo.path("page").canConvertToInt())
                 throw new IllegalStateException("FBN 库存响应结构异常（site=" + site + ", page=" + page + "），未视为空结果");
             for (JsonNode n : arr) rows.add(FbnInventoryRow.from(n, site));
-            totalPages = Math.max(1, pageInfo.path("total_pages").asInt(1));
+            int reportedPages = pageInfo.path("total_pages").intValue();
+            if (reportedPages < 0 || (reportedPages == 0 && !arr.isEmpty()))
+                throw new IllegalStateException("FBN 库存分页总数无效，未保存本次快照");
+            if (expectedTotalPages == null) expectedTotalPages = reportedPages;
+            else if (reportedPages != expectedTotalPages)
+                throw new IllegalStateException("FBN 库存同步期间页数发生变化，未保存本次快照");
+            totalPages = Math.max(1, reportedPages);
             int returnedPage = pageInfo.path("page").asInt(-1);
             if (returnedPage != page)
                 throw new IllegalStateException("FBN 库存分页未返回请求页码（请求=" + page + "，返回=" + returnedPage + "），停止以免留下不完整快照");

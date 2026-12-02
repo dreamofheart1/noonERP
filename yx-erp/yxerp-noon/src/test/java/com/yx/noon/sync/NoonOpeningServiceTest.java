@@ -48,10 +48,14 @@ class NoonOpeningServiceTest
 
         jdbc.execute("create table md_sku (id bigint auto_increment primary key, sku_code varchar(64))");
         jdbc.execute("create table md_partner_sku (id bigint auto_increment primary key, partner_sku varchar(128), sku_id bigint, site_code varchar(16), business_model varchar(24))");
-        jdbc.execute("create table md_warehouse (id bigint auto_increment primary key, warehouse_code varchar(64), site_code varchar(16), warehouse_name varchar(256), is_fbn int default 0)");
+        jdbc.execute("create table md_warehouse (id bigint auto_increment primary key, warehouse_code varchar(64), site_code varchar(16), warehouse_name varchar(256), is_fbn int default 0, status varchar(16) default 'ACTIVE')");
         jdbc.execute("create table inv_batch (id bigint auto_increment primary key, batch_no varchar(64) not null, sku_id bigint, warehouse_id bigint, site_code varchar(16), received_at timestamp(3), qty_in int, qty_remaining int, unit_cost decimal(18,4), currency char(3), fx_rate decimal(18,8), source_type varchar(24), status varchar(16))");
-        jdbc.execute("create table inv_stock_ledger (id bigint auto_increment primary key, sku_id bigint, warehouse_id bigint, site_code varchar(16), qty_available int default 0, qty_unsellable int default 0, qty_in_transit int default 0)");
+        jdbc.execute("create table noon_fbn_warehouse_binding(site_code varchar(8) primary key, warehouse_id bigint, created_by varchar(128))");
+        jdbc.execute("create table inv_stock_ledger (id bigint auto_increment primary key, sku_id bigint, warehouse_id bigint, site_code varchar(16), qty_available int default 0, qty_unsellable int default 0, qty_in_transit int default 0, updated_at timestamp default '2026-11-19 00:00:00')");
+        jdbc.execute("create table noon_fbn_sync_run(site_code varchar(8), captured_at timestamp(3), db_started_at timestamp(3), row_count int, unique(site_code,captured_at))");
         jdbc.execute("create table noon_fbn_inventory_snapshot (id bigint auto_increment primary key, site_code varchar(8), partner_sku varchar(128), sku varchar(128), warehouse_code varchar(128), saleable int, non_saleable int, qty int, captured_at timestamp(3), source varchar(32), synced_at timestamp(3))");
+        jdbc.execute("create table noon_sales_item (site_code varchar(8), item_nr varchar(128), partner_sku varchar(128), status varchar(64), order_ts timestamp, delivered_ts timestamp, synced_at timestamp)");
+        jdbc.execute("create table noon_sales_time_basis(site_code varchar(8),item_nr varchar(128),order_raw varchar(96),shipment_raw varchar(96),delivered_raw varchar(96),order_basis varchar(24),shipment_basis varchar(24),delivered_basis varchar(24),synced_at timestamp,primary key(site_code,item_nr))");
         jdbc.execute("create table noon_sales_link (id bigint auto_increment primary key, site_code varchar(8), item_nr varchar(128), sal_order_id bigint, sal_order_item_id bigint, status varchar(32), delivered_at timestamp(3), synced_at timestamp(3))");
         jdbc.execute("create table sal_order_item (id bigint auto_increment primary key, sku_id bigint, sal_order_id bigint)");
         jdbc.execute("create table noon_opening_proposal (id bigint auto_increment primary key, proposal_no varchar(64), site_code varchar(8), partner_sku varchar(128), sku_id bigint, warehouse_id bigint, qty_saleable int, qty_non_saleable int, snapshot_at timestamp(3), overlap_note varchar(512), status varchar(24), cost_status varchar(24), unit_cost decimal(18,4), confirmed_by varchar(64), confirmed_at timestamp(3), source varchar(32), created_at timestamp(3))");
@@ -60,9 +64,11 @@ class NoonOpeningServiceTest
         jdbc.update("insert into md_sku(id,sku_code) values (1,'SKU-1')");
         jdbc.update("insert into md_partner_sku(partner_sku,sku_id,site_code,business_model) values ('NM1',1,'AE','noon')");
         jdbc.update("insert into md_warehouse(id,warehouse_code,site_code,is_fbn) values (1,'FBN-AE','AE',1)");
+        jdbc.update("insert into noon_fbn_warehouse_binding values ('AE',1,'test')");
         jdbc.update("insert into noon_fbn_inventory_snapshot(site_code,partner_sku,sku,warehouse_code,saleable,non_saleable,qty,captured_at) values ('AE','NM1','Z1','FBN-AE',10,2,12,?)",
                 java.sql.Timestamp.valueOf(LocalDateTime.of(2026,11,20,0,0)));
 
+        jdbc.update("insert into noon_fbn_sync_run values ('AE',?,?,1)", java.sql.Timestamp.valueOf(LocalDateTime.of(2026,11,20,0,0)), java.sql.Timestamp.valueOf(LocalDateTime.of(2026,11,20,0,0)));
         SysUser u = new SysUser(); u.setUserId(1L); u.setUserName("admin");
         LoginUser lu = new LoginUser(1L, 100L, u, java.util.Set.of("*:*:*"));
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(lu, null, List.of()));
@@ -83,14 +89,33 @@ class NoonOpeningServiceTest
         List<OpeningProposalRow> rows = service.generate("AE", "P1", "2026-11-23");
         assertEquals(1, rows.size());
         assertEquals(10, rows.get(0).qtySaleable());
+        assertEquals(99, rows.get(0).systemSaleable());
+        assertEquals(0, rows.get(0).systemNonSaleable());
         assertTrue(rows.get(0).overlapNote().contains("已有 FBN 台账"));
         assertEquals(0, jdbc.queryForObject("select count(*) from inv_batch", Integer.class), "generate 不得建批");
         assertEquals(99, jdbc.queryForObject("select qty_available from inv_stock_ledger", Integer.class), "generate 不得改库存");
+        assertThrows(IllegalArgumentException.class, () -> service.generate("AE", "P1", "2026-11-23"));
+    }
+
+    @Test
+    void openingUsesOnlyLatestSnapshotBeforeCutoff()
+    {
+        jdbc.update("insert into noon_fbn_inventory_snapshot(site_code,partner_sku,sku,warehouse_code,saleable,non_saleable,qty,captured_at) values ('AE','NM1','Z1','FBN-AE',7,1,8,?)",
+                java.sql.Timestamp.valueOf(LocalDateTime.of(2026,11,22,0,0)));
+        jdbc.update("insert into noon_fbn_inventory_snapshot(site_code,partner_sku,sku,warehouse_code,saleable,non_saleable,qty,captured_at) values ('AE','NM1','Z1','FBN-AE',3,0,3,?)",
+                java.sql.Timestamp.valueOf(LocalDateTime.of(2026,11,24,0,0)));
+        jdbc.update("insert into noon_fbn_sync_run values ('AE',?,?,1)", java.sql.Timestamp.valueOf(LocalDateTime.of(2026,11,22,0,0)), java.sql.Timestamp.valueOf(LocalDateTime.of(2026,11,22,0,0)));
+        jdbc.update("insert into noon_fbn_sync_run values ('AE',?,?,1)", java.sql.Timestamp.valueOf(LocalDateTime.of(2026,11,24,0,0)), java.sql.Timestamp.valueOf(LocalDateTime.of(2026,11,24,0,0)));
+        List<OpeningProposalRow> rows = service.generate("AE", "P2", "2026-11-23");
+        assertEquals(1, rows.size());
+        assertEquals(7, rows.get(0).qtySaleable());
+        assertEquals(1, rows.get(0).qtyNonSaleable());
     }
 
     @Test
     void confirmRequiresRealCostAndIsIdempotent()
     {
+        jdbc.update("update noon_fbn_inventory_snapshot set non_saleable=0");
         service.generate("AE", "P1", "2026-11-23");
         assertThrows(IllegalArgumentException.class, () -> service.confirm("AE", "P1", "admin", BigDecimal.ZERO));
         assertThrows(IllegalArgumentException.class, () -> service.confirm("AE", "P1", "admin", null));
@@ -105,6 +130,90 @@ class NoonOpeningServiceTest
         assertEquals(0, service.confirm("AE", "P1", "admin", new BigDecimal("12.5")));
         assertEquals(1, jdbc.queryForObject("select count(*) from inv_batch", Integer.class));
         assertEquals(10, jdbc.queryForObject("select qty_available from inv_stock_ledger", Integer.class));
+    }
+
+    @Test
+    void confirmedLineAddsOnlyReviewedDifferenceAndCannotRepeat()
+    {
+        jdbc.update("insert into inv_stock_ledger(sku_id,warehouse_id,site_code,qty_available,qty_unsellable) values (1,1,'AE',3,1)");
+        OpeningProposalRow row = service.generate("AE", "P-line", "2026-11-23").get(0);
+        assertEquals(3, row.systemSaleable());
+        assertThrows(IllegalArgumentException.class, () -> service.confirmLine("AE", "P-line", "NM1", "admin", 3, 1, 10, 2, null));
+        assertEquals(1, service.confirmLine("AE", "P-line", "NM1", "admin", 3, 1, 10, 2, new BigDecimal("12.5")));
+        assertEquals(10, jdbc.queryForObject("select qty_available from inv_stock_ledger", Integer.class));
+        assertEquals(2, jdbc.queryForObject("select qty_unsellable from inv_stock_ledger", Integer.class));
+        assertEquals(7, jdbc.queryForObject("select qty_in from inv_batch", Integer.class));
+        assertThrows(IllegalStateException.class, () -> service.confirmLine("AE", "P-line", "NM1", "admin", 3, 1, 10, 2, new BigDecimal("12.5")));
+    }
+
+    @Test
+    void nonSaleableOnlyCanBeRecordedWithoutInventedCost()
+    {
+        service.generate("AE", "P-unsellable", "2026-11-23");
+        assertEquals(1, service.confirmLine("AE", "P-unsellable", "NM1", "admin", null, null, 0, 2, null));
+        assertEquals(0, jdbc.queryForObject("select qty_available from inv_stock_ledger", Integer.class));
+        assertEquals(2, jdbc.queryForObject("select qty_unsellable from inv_stock_ledger", Integer.class));
+        assertEquals(0, jdbc.queryForObject("select count(*) from inv_batch", Integer.class));
+        assertEquals("UNKNOWN", jdbc.queryForObject("select cost_status from noon_opening_proposal where proposal_no='P-unsellable'", String.class));
+    }
+
+    @Test
+    void confirmedLineRejectsChangedSkuMapping()
+    {
+        service.generate("AE", "P-map", "2026-11-23");
+        jdbc.update("insert into md_partner_sku(partner_sku,sku_id,site_code,business_model) values ('NM2',1,'AE','noon')");
+        assertThrows(IllegalStateException.class, () -> service.confirmLine("AE", "P-map", "NM1", "admin", null, null, 10, 2, BigDecimal.ONE));
+        assertEquals(0, jdbc.queryForObject("select count(*) from inv_stock_ledger", Integer.class));
+    }
+
+    @Test
+    void confirmedLineRejectsStaleOrReducingStock()
+    {
+        jdbc.update("insert into inv_stock_ledger(sku_id,warehouse_id,site_code,qty_available,qty_unsellable) values (1,1,'AE',3,1)");
+        service.generate("AE", "P-stale", "2026-11-23");
+        assertThrows(IllegalStateException.class, () -> service.confirmLine("AE", "P-stale", "NM1", "admin", 2, 1, 10, 2, BigDecimal.ONE));
+        jdbc.update("update inv_stock_ledger set updated_at='2026-11-21 00:00:00'");
+        assertThrows(IllegalStateException.class, () -> service.confirmLine("AE", "P-stale", "NM1", "admin", 3, 1, 10, 2, BigDecimal.ONE));
+        jdbc.update("update inv_stock_ledger set updated_at='2026-11-19 00:00:00'");
+        assertThrows(IllegalArgumentException.class, () -> service.confirmLine("AE", "P-stale", "NM1", "admin", 3, 1, 2, 1, BigDecimal.ONE));
+        assertEquals(3, jdbc.queryForObject("select qty_available from inv_stock_ledger", Integer.class));
+        assertEquals(0, jdbc.queryForObject("select count(*) from inv_batch", Integer.class));
+    }
+
+    @Test
+    void warehouseBindingIsExplicitAndCannotBeSilentlyChanged()
+    {
+        FbnWarehouseBindingService binding = new FbnWarehouseBindingService(jdbc, context.getBean(SiteAuthGuard.class));
+        binding.bind("AE", 1, "admin");
+        assertEquals(1, binding.candidates("AE").size());
+        jdbc.update("insert into md_warehouse(id,warehouse_code,site_code,is_fbn) values (2,'FBN-AE-2','AE',1)");
+        assertThrows(IllegalArgumentException.class, () -> binding.bind("AE", 2, "admin"));
+        jdbc.update("insert into md_warehouse(id,warehouse_code,site_code,is_fbn) values (3,'LOCAL','AE',0)");
+        assertThrows(IllegalArgumentException.class, () -> binding.bind("AE", 3, "admin"));
+        assertEquals(1L, jdbc.queryForObject("select warehouse_id from noon_fbn_warehouse_binding where site_code='AE'", Long.class));
+    }
+
+    @Test
+    void unfinishedOrdersAreSiteAndCutoffScoped()
+    {
+        jdbc.update("insert into noon_sales_item values ('AE','before','NM1','shipped',?,?,?)", java.sql.Timestamp.valueOf("2026-11-20 12:00:00"), null, java.sql.Timestamp.valueOf("2026-11-28 00:00:00"));
+        jdbc.update("insert into noon_sales_item values ('SA','other','NM1','shipped',?,?,?)", java.sql.Timestamp.valueOf("2026-11-20 12:00:00"), null, java.sql.Timestamp.valueOf("2026-11-28 00:00:00"));
+        jdbc.update("insert into noon_sales_item values ('AE','late','NM1','shipped',?,?,?)", java.sql.Timestamp.valueOf("2026-11-25 12:00:00"), null, java.sql.Timestamp.valueOf("2026-11-28 00:00:00"));
+        jdbc.update("insert into noon_sales_item values ('AE','later-delivered','NM1','delivered',?,?,?)", java.sql.Timestamp.valueOf("2026-11-20 12:00:00"), java.sql.Timestamp.valueOf("2026-11-25 12:00:00"), java.sql.Timestamp.valueOf("2026-11-28 00:00:00"));
+        assertEquals(2, service.unfinishedOrders("AE", "2026-11-23").size());
+        assertThrows(IllegalArgumentException.class, () -> service.unfinishedOrders("AE", "invalid"));
+    }
+
+    @Test
+    void confirmRejectsExistingStockAndUnsellable()
+    {
+        service.generate("AE", "P1", "2026-11-23");
+        assertThrows(IllegalStateException.class, () -> service.confirm("AE", "P1", "admin", BigDecimal.ONE));
+        jdbc.update("update noon_opening_proposal set qty_non_saleable=0");
+        jdbc.update("insert into inv_stock_ledger(sku_id,warehouse_id,site_code,qty_available) values (1,1,'AE',30)");
+        assertThrows(IllegalStateException.class, () -> service.confirm("AE", "P1", "admin", BigDecimal.ONE));
+        assertEquals(30, jdbc.queryForObject("select qty_available from inv_stock_ledger", Integer.class));
+        assertEquals(0, jdbc.queryForObject("select count(*) from inv_batch", Integer.class));
     }
 
     @Configuration

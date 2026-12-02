@@ -9,8 +9,10 @@
           <el-option label="SA 沙特" value="SA" />
           </el-select>
         </el-form-item>
-        <el-form-item label="所属店铺ID" prop="storeId">
-          <el-input v-model="queryParams.storeId" placeholder="请输入所属店铺ID" clearable style="width:200px" @keyup.enter="handleQuery" />
+        <el-form-item label="所属店铺" prop="storeId">
+          <el-select v-model="queryParams.storeId" placeholder="请选择店铺" clearable filterable style="width:200px">
+            <el-option v-for="store in stores" :key="store.id" :label="store.nameEn || store.storeNo" :value="store.id" />
+          </el-select>
         </el-form-item>
         <el-form-item label="状态" prop="status">
           <el-select v-model="queryParams.status" placeholder="请选择状态" clearable style="width:200px">
@@ -36,7 +38,7 @@
       <el-table-column label="站点编码" align="center" prop="siteCode">
         <template #default="scope">{{ { AE:'AE 阿联酋', SA:'SA 沙特' }[scope.row.siteCode] || scope.row.siteCode }}</template>
       </el-table-column>
-      <el-table-column label="所属店铺ID" align="center" prop="storeId" show-overflow-tooltip />
+      <el-table-column label="所属店铺" align="center" show-overflow-tooltip><template #default="scope">{{ storeName(scope.row.storeId) }}</template></el-table-column>
       <el-table-column label="国家" align="center" prop="country" show-overflow-tooltip />
       <el-table-column label="币种" align="center" prop="currency" show-overflow-tooltip />
       <el-table-column label="VAT税率" align="center" prop="vatRate" show-overflow-tooltip />
@@ -63,8 +65,10 @@
           <el-option label="SA 沙特" value="SA" />
         </el-select>
       </el-form-item>
-      <el-form-item label="所属店铺ID" prop="storeId">
-        <el-input-number v-model="form.storeId" :min="1" :precision="0" style="width:100%" placeholder="请输入所属店铺ID" />
+      <el-form-item label="所属店铺" prop="storeId">
+        <el-select v-model="form.storeId" placeholder="请选择店铺" filterable style="width:100%" :disabled="!!form.id">
+          <el-option v-for="store in stores" :key="store.id" :label="store.nameEn || store.storeNo" :value="store.id" :disabled="store.status !== 'ACTIVE'" />
+        </el-select>
       </el-form-item>
       <el-form-item label="国家" prop="country">
         <el-input v-model="form.country" placeholder="请输入国家" />
@@ -96,9 +100,21 @@
 </template>
 
 <script setup name="Site">
+import { listStore } from "@/api/noon/masterdata/store"
 import { listSite, getSite, addSite, updateSite, changeSiteStatus } from "@/api/noon/masterdata/site"
 const { proxy } = getCurrentInstance()
 const siteList = ref([])
+const stores = ref([])
+function storeName(id) { const store = stores.value.find(s => s.id === id); return store ? (store.nameEn || store.storeNo) : '未找到店铺' }
+async function loadStores() {
+  const all = []; let offset = 0; const limit = 200
+  while (true) {
+    const res = await listStore({ offset, limit }); const page = res.data || {}; const rows = Array.isArray(page.rows) ? page.rows : []
+    all.push(...rows); offset += rows.length
+    if (!rows.length || offset >= Number(page.total || 0)) break
+  }
+  stores.value = all
+}
 const open = ref(false)
 const loading = ref(true)
 const showSearch = ref(true)
@@ -115,7 +131,7 @@ const data = reactive({
   },
   rules: {
     siteCode: [{ required: true, message: '站点编码不能为空', trigger: 'blur' }],
-    storeId: [{ required: true, message: '所属店铺ID不能为空', trigger: 'blur' }],
+    storeId: [{ required: true, message: '请选择所属店铺', trigger: 'blur' }],
     currency: [{ required: true, message: '币种不能为空', trigger: 'blur' }],
     status: [{ required: true, message: '状态不能为空', trigger: 'blur' }],
   }
@@ -141,7 +157,7 @@ function reset() {
     currency: null,
     vatRate: null,
     timezone: null,
-    status: null,
+    status: 'ACTIVE',
   }
   proxy.resetForm("siteRef")
 }
@@ -166,5 +182,6 @@ function handleStatus(row, status) {
 }
 function handleDisable() { const id = ids.value[0]; if (id) changeSiteStatus(id, 'INACTIVE').then(() => { proxy.$modal.msgSuccess("已停用"); getList() }) }
 function handleEnable() { const id = ids.value[0]; if (id) changeSiteStatus(id, 'ACTIVE').then(() => { proxy.$modal.msgSuccess("已启用"); getList() }) }
+loadStores().catch(() => proxy.$modal.msgWarning("店铺列表加载失败"))
 getList()
 </script>

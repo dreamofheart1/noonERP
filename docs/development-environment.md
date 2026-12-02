@@ -28,3 +28,12 @@
 - 启动命令（不含任何密码）：后端 `LOG_PATH=/Users/dream/Work/noonERP/.workbuddy/runtime/logs java -jar yx-erp/yxerp-admin/target/yxerp-admin.jar --spring.config.additional-location=optional:file:/Users/dream/Work/noonERP/config/secrets/application-noon-dev.yml`；因若依原 `logback.xml` 硬编码 `/home/ruoyi/logs`，已改为 `${LOG_PATH:-/home/ruoyi/logs}`（默认值不变）。前端 `npm run dev -- --config vite.noon-dev.config.js`，该本地配置仅把 Vite 缓存目录移出 `node_modules`，避免批量删除保护；`.env.development` 设置 `VITE_APP_BASE_API=/dev-api`（均被 Git 忽略）。
 - 可访问地址：前端 **http://127.0.0.1:8081/**，后端代理前缀 **`/dev-api`**（直连后端 **http://127.0.0.1:8080/**）。已实测登录成功、`getInfo` 返回 admin、`/noon/masterdata/site/list` 返回 AE/SA 两条、采购单菜单可打开且无 404。
 - 本环境为开发/演示用途，服务在本轮工作期间保持运行；如需重启，按上述命令恢复，并先确认数据库现状，不重跑初始化脚本。
+
+## 2026-11-30 本机通用工具链整理（Codex）
+
+- 当前用户可直接调用 Java Temurin 21.0.13、Node.js 24.22.3、npm 11.19.1、Maven 3.9.11；Node 和 Maven 独立安装于 `~/.local/share/toolchains/`，命令链接位于已有 PATH 的 `~/.local/bin/`，不依赖 WorkBuddy 的 Node。新终端可直接使用；既有终端如果找不到命令可重新打开。Java 仍以项目 Java 17 编译目标为基线，尚未用 JDK 17 实测。
+- Node 和 Maven 下载包分别核对官方发布的 SHA-256、SHA-512。使用新工具执行前端 `npm run build:prod` 成功（现存 `VITE_APP_TITLE` 未定义提示）；后端 `mvn -o test` 全模块成功。前端和后端 HTTP 均返回 200，Redis PONG；未重启服务，正在运行的进程不因此自动切换工具链。本次未重新验证远程 MySQL 或数据库内容。
+
+### 开发与正式环境启动
+
+项目根目录执行 `./start-dev.sh` 使用既有开发库配置；执行 `./start-prod.sh` 使用独立的 `config/secrets/application-noon-prod.yml`。两者使用相同的 8080/8081 端口，切换前需先停止当前服务；脚本检测端口占用后会退出，不会强制终止已有进程。正式库 `noon_erp_prod_20261130` 初始化为无采购、库存、订单和定时任务的空业务库；账号和菜单为系统基础数据，店铺及 AE/SA 站点基础资料已保留，期初库存需要另行确认。正式配置使用 Redis 13，与开发环境隔离。正式库不是演示数据，业务操作会持久保存。

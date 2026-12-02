@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS md_partner_account (
 CREATE TABLE IF NOT EXISTS md_store (
   id              BIGINT AUTO_INCREMENT PRIMARY KEY,
   store_no        VARCHAR(64)  NOT NULL COMMENT '店铺业务编号',
-  partner_id      BIGINT       NOT NULL COMMENT 'md_partner_account.id',
+  partner_id      BIGINT       NULL COMMENT 'md_partner_account.id；未认证时为空',
   name_en         VARCHAR(256),
   name_ar         VARCHAR(256),
   legal_entity    VARCHAR(256) COMMENT '执照主体',

@@ -4,6 +4,8 @@ import java.sql.PreparedStatement;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
+import java.sql.Types;
 
 import com.yx.common.utils.SecurityUtils;
 import com.yx.framework.security.site.SiteAuthGuard;
@@ -134,9 +136,10 @@ public class StoreService
     public long save(StoreInput in)
     {
         guard.requireAdministrator();
-        String storeNo = MasterDataRules.required("storeNo", in.storeNo(), 64);
-        MasterDataRules.requiredId("partnerId", in.partnerId());
-        requireActivePartner(in.partnerId());
+        String storeNo = in.storeNo() == null || in.storeNo().isBlank()
+                ? "STORE-" + UUID.randomUUID().toString().replace("-", "")
+                : MasterDataRules.required("storeNo", in.storeNo(), 64);
+        if (in.partnerId() != null) { MasterDataRules.requiredId("partnerId", in.partnerId()); requireActivePartner(in.partnerId()); }
         String nameEn = MasterDataRules.optional("nameEn", in.nameEn(), 256);
         String nameAr = MasterDataRules.optional("nameAr", in.nameAr(), 256);
         String legalEntity = MasterDataRules.optional("legalEntity", in.legalEntity(), 256);
@@ -151,7 +154,8 @@ public class StoreService
                         "INSERT INTO md_store(store_no,partner_id,name_en,name_ar,legal_entity,status) "
                                 + "VALUES(?,?,?,?,?,?)", new String[]{"id"});
                 ps.setString(1, storeNo);
-                ps.setLong(2, in.partnerId());
+                if (in.partnerId() == null) ps.setNull(2, Types.BIGINT);
+                else ps.setLong(2, in.partnerId());
                 ps.setString(3, nameEn);
                 ps.setString(4, nameAr);
                 ps.setString(5, legalEntity);
@@ -177,8 +181,7 @@ public class StoreService
         guard.requireAdministrator();
         StoreRow before = lockExisting(id);
         String storeNo = MasterDataRules.required("storeNo", in.storeNo(), 64);
-        MasterDataRules.requiredId("partnerId", in.partnerId());
-        requireActivePartner(in.partnerId());
+        if (in.partnerId() != null) { MasterDataRules.requiredId("partnerId", in.partnerId()); requireActivePartner(in.partnerId()); }
         String nameEn = MasterDataRules.optional("nameEn", in.nameEn(), 256);
         String nameAr = MasterDataRules.optional("nameAr", in.nameAr(), 256);
         String legalEntity = MasterDataRules.optional("legalEntity", in.legalEntity(), 256);

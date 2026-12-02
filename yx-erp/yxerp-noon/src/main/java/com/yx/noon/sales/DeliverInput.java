@@ -8,6 +8,11 @@ public record DeliverInput(
         String requestId,
         String siteCode,
         Long salOrderItemId,
-        Integer qty)
+        Integer qty,
+        Long warehouseId)
 {
+    public DeliverInput(String requestId, String siteCode, Long salOrderItemId, Integer qty)
+    {
+        this(requestId, siteCode, salOrderItemId, qty, null);
+    }
 }

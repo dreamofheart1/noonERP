@@ -29,10 +29,10 @@
     </el-row>
     <el-table v-loading="loading" :data="storeList" @selection-change="handleSelectionChange" border>
       <el-table-column type="selection" width="55" align="center" />
-      <el-table-column label="ID" align="center" prop="id" width="80" />
+
       <el-table-column label="店铺编号" align="center" prop="storeNo" show-overflow-tooltip />
-      <el-table-column label="Partner账号ID" align="center" prop="partnerId" show-overflow-tooltip />
-      <el-table-column label="英文名称" align="center" prop="nameEn" show-overflow-tooltip />
+
+      <el-table-column label="店铺名称" align="center" prop="nameEn" show-overflow-tooltip />
       <el-table-column label="阿拉伯语名称" align="center" prop="nameAr" show-overflow-tooltip />
       <el-table-column label="执照主体" align="center" prop="legalEntity" show-overflow-tooltip />
       <el-table-column label="状态" align="center" prop="status">
@@ -40,8 +40,9 @@
           <el-tag :type="scope.row.status === 'ACTIVE' ? 'success' : 'info'">{{ scope.row.status === 'ACTIVE' ? '启用' : '停用' }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" align="center" class-name="small-padding fixed-width" width="180">
+      <el-table-column label="操作" align="center" class-name="small-padding fixed-width" width="260">
         <template #default="scope">
+          <el-button link type="primary" @click="openNoon">前往 Noon 授权</el-button>
           <el-button link type="primary" icon="Edit" @click="handleUpdate(scope.row)" v-hasPermi="['noon:masterdata:store:save']">修改</el-button>
           <el-button link type="warning" icon="Close" @click="handleStatus(scope.row, 'INACTIVE')" v-if="scope.row.status === 'ACTIVE'" v-hasPermi="['noon:masterdata:store:status']">停用</el-button>
           <el-button link type="primary" icon="Check" @click="handleStatus(scope.row, 'ACTIVE')" v-if="scope.row.status === 'INACTIVE'" v-hasPermi="['noon:masterdata:store:status']">启用</el-button>
@@ -51,15 +52,10 @@
     <pagination v-show="total > 0" :total="total" v-model:page="queryParams.pageNum" v-model:limit="queryParams.limit" @update:limit="queryParams.pageNum = 1" @pagination="getList" />
     <el-dialog :title="title" v-model="open" width="600px" append-to-body>
       <el-form ref="storeRef" :model="form" :rules="rules" label-width="110px">
-      <el-form-item label="店铺编号" prop="storeNo">
-        <el-input v-model="form.storeNo" placeholder="请输入店铺编号" />
+      <el-form-item label="店铺名称" prop="nameEn">
+        <el-input v-model="form.nameEn" placeholder="请输入店铺名称" />
       </el-form-item>
-      <el-form-item label="Partner账号ID" prop="partnerId">
-        <el-input-number v-model="form.partnerId" :min="1" :precision="0" style="width:100%" placeholder="请输入Partner账号ID" />
-      </el-form-item>
-      <el-form-item label="英文名称" prop="nameEn">
-        <el-input v-model="form.nameEn" placeholder="请输入英文名称" />
-      </el-form-item>
+      <el-alert v-if="!form.partnerId" title="前往 Noon 后台可管理授权；自动连接与认证状态尚未接入。" type="info" :closable="false" show-icon style="margin-bottom: 16px" />
       <el-form-item label="阿拉伯语名称" prop="nameAr">
         <el-input v-model="form.nameAr" placeholder="请输入阿拉伯语名称" />
       </el-form-item>
@@ -102,12 +98,14 @@ const data = reactive({
     status: null,
   },
   rules: {
-    storeNo: [{ required: true, message: '店铺编号不能为空', trigger: 'blur' }],
-    partnerId: [{ required: true, message: 'Partner账号ID不能为空', trigger: 'blur' }],
+    nameEn: [{ required: true, message: '店铺名称不能为空', trigger: 'blur' }],
     status: [{ required: true, message: '状态不能为空', trigger: 'blur' }],
   }
 })
 const { queryParams, form, rules } = toRefs(data)
+function openNoon() {
+  window.open("https://developer.noon.partners/", "_blank", "noopener,noreferrer")
+}
 function getList() {
   loading.value = true
   const { pageNum, ...rest } = queryParams.value
@@ -127,7 +125,7 @@ function reset() {
     nameEn: null,
     nameAr: null,
     legalEntity: null,
-    status: null,
+    status: 'ACTIVE',
   }
   proxy.resetForm("storeRef")
 }

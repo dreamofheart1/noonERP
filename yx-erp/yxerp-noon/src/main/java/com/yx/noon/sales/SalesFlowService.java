@@ -182,7 +182,11 @@ public class SalesFlowService
         if (in.qty() == null || in.qty() <= 0)
             throw new IllegalArgumentException("妥投数量必须为正整数");
 
-        String fingerprint = SalesRules.fingerprint(ACTION_ORDER_DELIVER, siteCode, in.salOrderItemId(), in.qty());
+        if (in.warehouseId() != null && in.warehouseId() <= 0)
+            throw new IllegalArgumentException("warehouseId 必须为正整数");
+        String fingerprint = in.warehouseId() == null
+                ? SalesRules.fingerprint(ACTION_ORDER_DELIVER, siteCode, in.salOrderItemId(), in.qty())
+                : SalesRules.fingerprint(ACTION_ORDER_DELIVER, siteCode, in.salOrderItemId(), in.qty(), in.warehouseId());
         SalesResult replayed = SalesIdempotency.replayDone(jdbc, requestId, ACTION_ORDER_DELIVER, fingerprint);
         if (replayed != null) return replayed;
         SalesResult claimed = SalesIdempotency.claim(jdbc, requestId, ACTION_ORDER_DELIVER, siteCode,
@@ -196,7 +200,7 @@ public class SalesFlowService
         String payload = deliveryPayload(in.salOrderItemId(), item.skuId(), in.qty());
         String eventId = registerEvent(EVENT_SALE_DELIVERY, requestId, siteCode, payload, STATUS_RECEIVED);
         FifoConsumptionService.Result result = fifo.postDelivery(new DeliveryInput(siteCode, eventId,
-                in.salOrderItemId(), List.of(new DeliveryLine(item.skuId(), in.qty())), payload));
+                in.salOrderItemId(), List.of(new DeliveryLine(item.skuId(), in.qty())), payload, in.warehouseId()));
         markEventProcessed(eventId);
         if (!result.posted())
         {

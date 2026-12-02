@@ -453,13 +453,13 @@ public class ReturnDispositionService
 
     private void addAvailable(String siteCode, Long skuId, Long warehouseId, int qty, LocalDateTime now)
     {
-        int updated = jdbc.update("UPDATE inv_stock_ledger SET qty_available=qty_available+?, updated_at=? "
+        int updated = jdbc.update("UPDATE inv_stock_ledger SET qty_available=qty_available+?, updated_at=CURRENT_TIMESTAMP(3) "
                         + "WHERE sku_id=? AND warehouse_id=? AND site_code=?",
-                qty, Timestamp.valueOf(now), skuId, warehouseId, siteCode);
+                qty, skuId, warehouseId, siteCode);
         if (updated == 0)
             jdbc.update("INSERT INTO inv_stock_ledger(sku_id,warehouse_id,site_code,qty_available,qty_in_transit,"
-                            + "qty_reserved,qty_unsellable,updated_at) VALUES(?,?,?,?,0,0,0,?)",
-                    skuId, warehouseId, siteCode, qty, Timestamp.valueOf(now));
+                            + "qty_reserved,qty_unsellable,updated_at) VALUES(?,?,?,?,0,0,0,CURRENT_TIMESTAMP(3))",
+                    skuId, warehouseId, siteCode, qty);
     }
 
     private void addUnsellable(String siteCode, Long skuId, Long warehouseId, int qty, LocalDateTime now)
@@ -470,13 +470,13 @@ public class ReturnDispositionService
         if (rows.isEmpty())
         {
             jdbc.update("INSERT INTO inv_stock_ledger(sku_id,warehouse_id,site_code,qty_available,qty_in_transit,"
-                            + "qty_reserved,qty_unsellable,updated_at) VALUES(?,?,?,0,0,0,?,?)",
-                    skuId, warehouseId, siteCode, qty, Timestamp.valueOf(now));
+                            + "qty_reserved,qty_unsellable,updated_at) VALUES(?,?,?,0,0,0,?,CURRENT_TIMESTAMP(3))",
+                    skuId, warehouseId, siteCode, qty);
             return;
         }
         long ledgerId = ((Number) rows.get(0).get("id")).longValue();
-        int updated = jdbc.update("UPDATE inv_stock_ledger SET qty_unsellable=qty_unsellable+?, updated_at=? "
-                + "WHERE id=? AND qty_unsellable+?>=0", qty, Timestamp.valueOf(now), ledgerId, qty);
+        int updated = jdbc.update("UPDATE inv_stock_ledger SET qty_unsellable=qty_unsellable+?, updated_at=CURRENT_TIMESTAMP(3) "
+                + "WHERE id=? AND qty_unsellable+?>=0", qty, ledgerId, qty);
         if (updated != 1)
             throw new IllegalStateException("不合格库存隔离写入失败（ledger=" + ledgerId + "），事务整体回滚");
     }

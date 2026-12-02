@@ -1,8 +1,8 @@
 <template>
   <div class="app-container">
     <el-alert type="warning" :closable="false" show-icon>
-      item_nr 仅为 Noon 平台销售明细标识，不等于整张订单号；同站点按 (站点, item_nr) 去重，状态更新覆盖同键记录。
-      非公开内部接口、单进程约 3 秒限速；未同步/失败不等于零。
+      每条 item_nr 表示一件商品；编号后缀 -1、-2 等表示同一批订单中的顺序。完整编号作为明细标识，同站点按 (站点, item_nr) 去重。
+      新同步的下单与送达时间按 AE/SA 样本 UTC 转北京时间，保留原文；旧记录及其他格式需核对，发运时间时区尚未核实。非公开内部接口、单进程约 3 秒限速。
     </el-alert>
 
     <el-form :inline="true" style="margin-top:12px">
@@ -24,13 +24,17 @@
 
     <el-table v-loading="loading" :data="rows" border>
       <el-table-column label="编号(item_nr)" prop="itemNr" width="200" show-overflow-tooltip />
+      <el-table-column label="订单组（按后缀推断）" prop="orderGroupHint" width="180" show-overflow-tooltip />
+      <el-table-column label="数量" prop="unitQty" width="70" align="center" />
       <el-table-column label="站点" prop="siteCode" width="70" align="center" />
       <el-table-column label="Partner SKU" prop="partnerSku" show-overflow-tooltip />
       <el-table-column label="状态" prop="status" width="110" align="center" />
       <el-table-column label="履约模式" prop="fulfillmentModel" width="130" show-overflow-tooltip />
       <el-table-column label="下单时间" prop="orderTs" width="170" />
-      <el-table-column label="发运时间" prop="shipmentTs" width="170" />
+      <el-table-column label="下单时间口径" width="150"><template #default="s">{{ { SAMPLE_UTC:'UTC样本换算', EXPLICIT:'带时区换算', UNKNOWN:'时区待核', INVALID:'时间无效' }[s.row.orderTimeBasis] || '旧记录待核' }}</template></el-table-column>
+      <el-table-column label="发运时间（时区待核）" prop="shipmentTs" width="170" />
       <el-table-column label="送达时间" prop="deliveredTs" width="170" />
+      <el-table-column label="送达时间口径" width="150"><template #default="s">{{ { SAMPLE_UTC:'UTC样本换算', EXPLICIT:'带时区换算', UNKNOWN:'时区待核', INVALID:'时间无效' }[s.row.deliveredTimeBasis] || '旧记录或未送达' }}</template></el-table-column>
       <el-table-column label="运单号" prop="awbNr" width="150" show-overflow-tooltip />
     </el-table>
     <pagination v-show="total > 0" :total="total" v-model:page="queryParams.pageNum" v-model:limit="queryParams.limit"

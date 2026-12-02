@@ -33,15 +33,18 @@ public class NoonSellerLabSyncService
     }
 
     /** 手动/任务触发同步；siteCode 必须 AE/SA 且通过站点闸门。 */
+    @Transactional(rollbackFor = Exception.class)
     public NoonSellerLabSyncResult syncFbnInventory(String siteCode)
     {
         String site = NoonSellerLabClient.requireSite(siteCode);
         guard.requireSite(site);
+        Timestamp dbStartedAt = jdbc.queryForObject("SELECT CURRENT_TIMESTAMP(3)", Timestamp.class);
         List<FbnInventoryRow> rows = client.listFbnInventory(site);
-        int written = persistFbn(site, rows);
+        int written = persistFbn(site, rows, dbStartedAt);
         return new NoonSellerLabSyncResult(site, "FBN_INVENTORY", rows.size(), written);
     }
 
+    @Transactional(rollbackFor = Exception.class)
     public NoonSellerLabSyncResult syncSales(String siteCode, String fromDate, String toDate, int maxPages)
     {
         String site = NoonSellerLabClient.requireSite(siteCode);
@@ -60,17 +63,20 @@ public class NoonSellerLabSyncService
     {
         String site = NoonSellerLabClient.requireSite(siteCode);
         guard.requireSite(site);
+        List<Long> bindings = jdbc.queryForList("SELECT b.warehouse_id FROM noon_fbn_warehouse_binding b JOIN md_warehouse w ON w.id=b.warehouse_id AND w.site_code=b.site_code WHERE b.site_code=? AND w.is_fbn=1 AND w.status='ACTIVE'", Long.class, site);
+        Long boundWarehouse = bindings.size() == 1 ? bindings.get(0) : null;
         // 1) 官方最新快照，按 partner_sku 汇总各仓（同 SKU 多仓相加），保留仓库清单
-        String snapSql = "SELECT f.partner_sku,f.sku AS noon_sku,s.id AS sku_id,s.sku_code,"
+        String snapSql = "SELECT f.partner_sku,MAX(f.sku) AS noon_sku,s.id AS sku_id,s.sku_code,"
                 + "SUM(f.saleable) AS official_saleable,SUM(f.non_saleable) AS official_non_saleable,"
                 + "SUM(f.qty) AS official_qty,COUNT(DISTINCT f.warehouse_code) AS official_wh_count,"
-                + "MAX(f.captured_at) AS captured_at "
+                + "MAX(f.captured_at) AS captured_at,MAX(f.synced_at) AS synced_at "
                 + "FROM noon_fbn_inventory_snapshot f "
-                + "JOIN md_partner_sku p ON p.partner_sku=f.partner_sku AND p.site_code=f.site_code AND p.business_model='noon' "
+                + "LEFT JOIN md_partner_sku p ON p.partner_sku=f.partner_sku AND p.site_code=f.site_code AND p.business_model='noon' "
                 + "LEFT JOIN md_sku s ON s.id=p.sku_id "
-                + "WHERE f.site_code=? AND f.captured_at=(SELECT MAX(captured_at) FROM noon_fbn_inventory_snapshot WHERE site_code=?) "
-                + "GROUP BY f.partner_sku,f.sku,s.id,s.sku_code "
-                + "ORDER BY f.partner_sku LIMIT ? OFFSET ?";
+                + "WHERE f.site_code=? AND f.captured_at=(SELECT MAX(captured_at) FROM noon_fbn_sync_run WHERE site_code=?) "
+                + "GROUP BY f.partner_sku,s.id,s.sku_code ";
+        Long total = jdbc.queryForObject("SELECT COUNT(*) FROM (" + snapSql + ") fbn_rows", Long.class, site, site);
+        snapSql += "ORDER BY f.partner_sku LIMIT ? OFFSET ?";
         List<NoonSellerLabCompare.Row> rows = jdbc.query(snapSql, (rs, i) ->
         {
             Long skuId = (Long) rs.getObject("sku_id");
@@ -81,6 +87,15 @@ public class NoonSellerLabSyncService
             {
                 note = "系统未维护对应 SKU，无法比较（不按 0 处理）";
             }
+            else if (boundWarehouse == null)
+            {
+                note = "站点未明确唯一 ERP FBN 虚拟仓，暂不可比较";
+            }
+            else if (jdbc.queryForObject("SELECT COUNT(*) FROM md_partner_sku WHERE site_code=? AND sku_id=? AND business_model='noon'", Integer.class, site, skuId) != 1 ||
+                    jdbc.queryForObject("SELECT COUNT(*) FROM md_partner_sku WHERE site_code=? AND partner_sku=? AND business_model='noon'", Integer.class, site, rs.getString("partner_sku")) != 1)
+            {
+                note = "平台与系统商品映射有歧义，暂不可比较";
+            }
             else
             {
                 // 2) 系统只统计 FBN 仓（is_fbn=1），按 sku_id + site 汇总，避免本地仓参与相减
@@ -88,8 +103,8 @@ public class NoonSellerLabSyncService
                         "SELECT COALESCE(SUM(qty_available),0) AS a,COALESCE(SUM(qty_unsellable),0) AS u,"
                                 + "COALESCE(SUM(qty_in_transit),0) AS t,COUNT(*) AS n "
                                 + "FROM inv_stock_ledger l JOIN md_warehouse w ON w.id=l.warehouse_id "
-                                + "WHERE l.sku_id=? AND l.site_code=? AND w.site_code=? AND w.is_fbn=1",
-                        skuId, site, site);
+                                + "WHERE l.sku_id=? AND l.site_code=? AND w.site_code=? AND w.is_fbn=1 AND w.id=?",
+                        skuId, site, site, boundWarehouse);
                 long n = ((Number) led.get("n")).longValue();
                 if (n == 0)
                     note = "系统无 FBN 仓台账记录（未发生入库/直发收货），不可比较，差异不代表丢货";
@@ -104,9 +119,29 @@ public class NoonSellerLabSyncService
                     rs.getString("partner_sku"), rs.getString("noon_sku"), skuCode,
                     rs.getInt("official_saleable"), rs.getInt("official_non_saleable"), rs.getInt("official_qty"),
                     avail, unsellable, transit,
-                    "FBN仓x" + rs.getInt("official_wh_count"), rs.getTimestamp("captured_at"), note);
+                    "FBN仓x" + rs.getInt("official_wh_count"), rs.getTimestamp("captured_at"), rs.getTimestamp("synced_at"), note);
         }, site, site, limit, offset);
-        return new NoonSellerLabCompare(site, rows);
+        return new NoonSellerLabCompare(site, rows, total == null ? 0 : total);
+    }
+
+    /** 系统虚拟仓有记录但最新平台批次找不到映射的商品；不将缺失推断为平台零库存。 */
+    public List<Map<String, Object>> systemOnlyInventory(String siteCode)
+    {
+        String site = NoonSellerLabClient.requireSite(siteCode);
+        guard.requireSite(site);
+        Integer runs = jdbc.queryForObject("SELECT COUNT(*) FROM noon_fbn_sync_run WHERE site_code=?", Integer.class, site);
+        if (runs == null || runs == 0) throw new IllegalArgumentException("该站点尚无新版库存快照，请先同步平台库存");
+        Integer bound = jdbc.queryForObject("SELECT COUNT(*) FROM noon_fbn_warehouse_binding b JOIN md_warehouse w ON w.id=b.warehouse_id AND w.site_code=b.site_code WHERE b.site_code=? AND w.is_fbn=1 AND w.status='ACTIVE'", Integer.class, site);
+        if (bound == null || bound != 1) throw new IllegalArgumentException("该站点尚未绑定启用的 FBN 虚拟仓");
+        return jdbc.queryForList("SELECT s.sku_code,p.partner_sku,l.qty_available,l.qty_unsellable "
+                + "FROM inv_stock_ledger l JOIN noon_fbn_warehouse_binding b ON b.site_code=l.site_code AND b.warehouse_id=l.warehouse_id "
+                + "JOIN md_warehouse w ON w.id=b.warehouse_id AND w.site_code=b.site_code AND w.is_fbn=1 AND w.status='ACTIVE' "
+                + "JOIN md_sku s ON s.id=l.sku_id "
+                + "LEFT JOIN md_partner_sku p ON p.sku_id=l.sku_id AND p.site_code=l.site_code AND p.business_model='noon' "
+                + "WHERE l.site_code=? AND (p.id IS NULL OR NOT EXISTS (SELECT 1 FROM noon_fbn_inventory_snapshot f "
+                + "WHERE f.site_code=l.site_code AND f.partner_sku=p.partner_sku AND f.captured_at="
+                + "(SELECT MAX(r.captured_at) FROM noon_fbn_sync_run r WHERE r.site_code=l.site_code))) "
+                + "ORDER BY s.sku_code,p.partner_sku LIMIT 201", site);
     }
 
     /** Sales 列表：item_nr 作编号，按 (site, item_nr) 唯一；保留来源与同步时间。 */
@@ -140,13 +175,15 @@ public class NoonSellerLabSyncService
         pageArgs.add(offset);
         List<SalesItemRow> rows = jdbc.query(
                 "SELECT item_nr,partner_sku,sku,status,fulfillment_model,order_ts,shipment_ts,delivered_ts,"
-                        + "price_amount,currency_code,awb_nr FROM noon_sales_item" + w
+                        + "price_amount,currency_code,awb_nr,"
+                        + "(SELECT order_basis FROM noon_sales_time_basis b WHERE b.site_code=noon_sales_item.site_code AND b.item_nr=noon_sales_item.item_nr) AS order_basis,"
+                        + "(SELECT delivered_basis FROM noon_sales_time_basis b WHERE b.site_code=noon_sales_item.site_code AND b.item_nr=noon_sales_item.item_nr) AS delivered_basis FROM noon_sales_item" + w
                         + " ORDER BY item_nr LIMIT ? OFFSET ?",
                 (rs, i) -> new SalesItemRow(site, rs.getString("item_nr"), rs.getString("partner_sku"),
                         rs.getString("sku"), rs.getString("status"), rs.getString("fulfillment_model"),
                         ts(rs.getTimestamp("order_ts")), ts(rs.getTimestamp("shipment_ts")),
                         ts(rs.getTimestamp("delivered_ts")), decimal(rs.getBigDecimal("price_amount")),
-                        rs.getString("currency_code"), rs.getString("awb_nr")),
+                        rs.getString("currency_code"), rs.getString("awb_nr"), rs.getString("order_basis"), rs.getString("delivered_basis")),
                 pageArgs.toArray());
         return new com.yx.noon.masterdata.PageResult<>(rows, total);
     }
@@ -198,7 +235,7 @@ public class NoonSellerLabSyncService
                 setInt(ps, 5, r.expectedQty());
                 setInt(ps, 6, r.qtyReceived());
                 setInt(ps, 7, r.qtyPutaway());
-                setTs(ps, 8, r.platformUpdatedAt());
+                setTs(ps, 8, r.platformUpdatedAt(), false);
                 ps.setString(9, r.itemsJson());
                 ps.setTimestamp(10, now);
                 return ps;
@@ -234,10 +271,25 @@ public class NoonSellerLabSyncService
     @Transactional(rollbackFor = Exception.class)
     int persistFbn(String site, List<FbnInventoryRow> rows)
     {
-        // captured_at 是平台数据归档日（按天）；synced_at 才是真实同步时刻。
-        // 若 captured_at 每次同步都不同，唯一键会失效并重复入库。
-        Timestamp captured = Timestamp.valueOf(LocalDateTime.now().withHour(0).withMinute(0).withSecond(0).withNano(0));
-        Timestamp now = Timestamp.valueOf(LocalDateTime.now());
+        Timestamp dbStartedAt = jdbc.queryForObject("SELECT CURRENT_TIMESTAMP(3)", Timestamp.class);
+        return persistFbn(site, rows, dbStartedAt);
+    }
+
+    int persistFbn(String site, List<FbnInventoryRow> rows, Timestamp dbStartedAt)
+    {
+        if (dbStartedAt == null) throw new IllegalStateException("无法获取数据库时间，未保存库存快照");
+        // 页间漂移、跨站或缺失标识不能当成完整快照。
+        java.util.Set<List<String>> keys = new java.util.HashSet<>();
+        for (FbnInventoryRow row : rows)
+        {
+            if (!site.equals(row.siteCode()) || row.partnerSku() == null || row.partnerSku().isBlank()
+                    || row.warehouseCode() == null || row.warehouseCode().isBlank()
+                    || !keys.add(List.of(row.partnerSku(), row.warehouseCode())))
+                throw new IllegalStateException("库存同步存在跨站、缺失标识或跨页重复，未保存本次快照");
+        }
+        // 每次完整同步使用独立时间；批次记录与快照在同一事务提交，空结果也有记录。
+        Timestamp now = Timestamp.valueOf(LocalDateTime.now(java.time.ZoneId.of("Asia/Shanghai")).truncatedTo(java.time.temporal.ChronoUnit.MILLIS));
+        Timestamp captured = now;
         int count = 0;
         for (FbnInventoryRow r : rows)
         {
@@ -250,6 +302,7 @@ public class NoonSellerLabSyncService
                     site, r.partnerSku(), r.sku(), r.warehouseCode(),
                     r.saleable(), r.nonSaleable(), r.qty(), captured, now));
         }
+        jdbc.update("INSERT INTO noon_fbn_sync_run(site_code,captured_at,db_started_at,row_count) VALUES(?,?,?,?)", site, captured, dbStartedAt, rows.size());
         return count;
     }
 
@@ -278,15 +331,18 @@ public class NoonSellerLabSyncService
                 ps.setString(4, emptyToNull(r.sku()));
                 ps.setString(5, emptyToNull(r.status()));
                 ps.setString(6, emptyToNull(r.fulfillmentModel()));
-                setTs(ps, 7, r.orderTs());
-                setTs(ps, 8, r.shipmentTs());
-                setTs(ps, 9, r.deliveredTs());
+                setTs(ps, 7, r.orderTs(), true);
+                setTs(ps, 8, r.shipmentTs(), false);
+                setTs(ps, 9, r.deliveredTs(), true);
                 setDecimal(ps, 10, r.priceAmount());
                 ps.setString(11, emptyToNull(r.currencyCode()));
                 ps.setString(12, emptyToNull(r.awbNr()));
                 ps.setTimestamp(13, now);
                 return ps;
             }));
+            jdbc.update("INSERT INTO noon_sales_time_basis(site_code,item_nr,order_raw,shipment_raw,delivered_raw,order_basis,shipment_basis,delivered_basis,synced_at) VALUES(?,?,?,?,?,?,?,?,?) "
+                            + "ON DUPLICATE KEY UPDATE order_raw=VALUES(order_raw),shipment_raw=VALUES(shipment_raw),delivered_raw=VALUES(delivered_raw),order_basis=VALUES(order_basis),shipment_basis=VALUES(shipment_basis),delivered_basis=VALUES(delivered_basis),synced_at=VALUES(synced_at)",
+                    site, r.itemNr(), r.orderTs(), r.shipmentTs(), r.deliveredTs(), timeBasis(r.orderTs(), true), timeBasis(r.shipmentTs(), false), timeBasis(r.deliveredTs(), true), now);
         }
         return count;
     }
@@ -297,21 +353,38 @@ public class NoonSellerLabSyncService
         return jdbcCount > 0 ? 1 : 0;
     }
 
-    private static void setTs(PreparedStatement ps, int index, String value) throws java.sql.SQLException
+    /** 无时区的 T 格式仅对下单/送达按 AE/SA 报表各 13 条、9/8 条样本视为 UTC；原文和依据另存。 */
+    private static void setTs(PreparedStatement ps, int index, String value, boolean sampledUtc) throws java.sql.SQLException
     {
-        if (value == null || value.isBlank())
-        {
-            ps.setNull(index, java.sql.Types.TIMESTAMP);
-            return;
-        }
+        Timestamp timestamp = parseSalesTime(value, sampledUtc);
+        if (timestamp == null) ps.setNull(index, java.sql.Types.TIMESTAMP);
+        else ps.setTimestamp(index, timestamp);
+    }
+
+    private static Timestamp parseSalesTime(String value, boolean sampledUtc)
+    {
+        if (value == null || value.isBlank()) return null;
         try
         {
-            ps.setTimestamp(index, Timestamp.valueOf(value.replace('T', ' ').replaceAll("Z$", "")));
+            String text = value.trim();
+            if (text.endsWith("Z") || text.matches(".*[+-]\\d{2}:\\d{2}$"))
+                return Timestamp.valueOf(java.time.OffsetDateTime.parse(text).atZoneSameInstant(java.time.ZoneId.of("Asia/Shanghai")).toLocalDateTime());
+            LocalDateTime local = Timestamp.valueOf(text.replace('T', ' ')).toLocalDateTime();
+            if (sampledUtc && text.contains("T"))
+                local = local.atOffset(java.time.ZoneOffset.UTC).atZoneSameInstant(java.time.ZoneId.of("Asia/Shanghai")).toLocalDateTime();
+            return Timestamp.valueOf(local);
         }
-        catch (DateTimeParseException e)
-        {
-            ps.setNull(index, java.sql.Types.TIMESTAMP); // 平台时间格式异常不伪造
-        }
+        catch (DateTimeParseException | IllegalArgumentException e) { return null; }
+    }
+
+    private static String timeBasis(String value, boolean sampledUtc)
+    {
+        if (value == null || value.isBlank()) return null;
+        if (parseSalesTime(value, sampledUtc) == null) return "INVALID";
+        String text = value.trim();
+        if (text.endsWith("Z") || text.matches(".*[+-]\\d{2}:\\d{2}$")) return "EXPLICIT";
+        if (sampledUtc && text.contains("T")) return "SAMPLE_UTC";
+        return "UNKNOWN";
     }
 
     private static void setDecimal(PreparedStatement ps, int index, String value) throws java.sql.SQLException

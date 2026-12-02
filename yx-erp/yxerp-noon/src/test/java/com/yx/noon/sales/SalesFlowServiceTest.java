@@ -178,6 +178,21 @@ class SalesFlowServiceTest
     // ---------------------------------------------------------------- ② 妥投出库
 
     @Test
+    void deliveryCanBeRestrictedToTheFbnWarehouse()
+    {
+        long olderOther = seedBatch("AE", WAREHOUSE + 1, 5, "9.0000", "2026-11-01 10:00:00");
+        long chosen = seedBatch("AE", WAREHOUSE, 5, "10.0000", "2026-11-02 10:00:00");
+        seedLedger("AE", WAREHOUSE + 1, 5);
+        seedLedger("AE", WAREHOUSE, 5);
+        long item = flow.importOrder(order("REQ-SCOPE-I", "AE", "SCOPE-1", 1, "10.0000", "AED")).orderItemId();
+        flow.deliverOrder(new DeliverInput("REQ-SCOPE-D", "AE", item, 1, WAREHOUSE));
+        assertEquals(5, jdbc.queryForObject("select qty_remaining from inv_batch where id=?", Integer.class, olderOther));
+        assertEquals(4, jdbc.queryForObject("select qty_remaining from inv_batch where id=?", Integer.class, chosen));
+        assertTrue(flow.deliverOrder(new DeliverInput("REQ-SCOPE-D", "AE", item, 1, WAREHOUSE)).replayed());
+        assertThrows(RuntimeException.class, () -> flow.deliverOrder(new DeliverInput("REQ-SCOPE-D", "AE", item, 1, WAREHOUSE + 1)));
+    }
+
+    @Test
     void deliverSplitsFifoLayersAndKeepsCumulativeConservation()
     {
         seedBatch("AE", WAREHOUSE, 5, "100.0000", "2026-11-01 10:00:00");

@@ -170,6 +170,25 @@ class FifoConsumptionServiceTest
     }
 
     /** 多行 payload：与 DeliveryLine 列表逐项对应，供 verifyEvidence 逐项绑定。 */
+    @Test
+    void scopedDeliveryNeverConsumesOtherWarehouse()
+    {
+        long order = seedOrder("AE", "SCOPED");
+        long item = seedItem(order, 11L, 4);
+        seedLedger("AE", 11L, 100L, 5);
+        seedLedger("AE", 11L, 200L, 5);
+        long oldOther = seedBatch("AE", 11L, 100L, "2026-11-01 00:00:00", 5, "10.0000");
+        long fbn = seedBatch("AE", 11L, 200L, "2026-11-05 00:00:00", 5, "12.0000");
+        String raw = payload(item, 11L, 2);
+        seedEvent("SCOPED-EVENT", "AE", raw);
+        Result result = service.postDelivery(new DeliveryInput("AE", "SCOPED-EVENT", item, List.of(new DeliveryLine(11L, 2)), raw, 200L));
+        assertTrue(result.posted());
+        assertEquals(5, jdbc.queryForObject("select qty_remaining from inv_batch where id=?", Integer.class, oldOther));
+        assertEquals(3, jdbc.queryForObject("select qty_remaining from inv_batch where id=?", Integer.class, fbn));
+        Result conflict = service.postDelivery(new DeliveryInput("AE", "SCOPED-EVENT", item, List.of(new DeliveryLine(11L, 2)), raw, 100L));
+        assertEquals(FifoConsumptionService.Outcome.NEEDS_REVIEW, conflict.outcome());
+    }
+
     private static String payloadOf(long itemId, List<DeliveryLine> lines)
     {
         StringBuilder sb = new StringBuilder("{\"sal_order_item_id\":").append(itemId).append(",\"lines\":[");

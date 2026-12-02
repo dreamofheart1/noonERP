@@ -43,6 +43,8 @@ class NoonSalesLinkServiceTest
         for (String st : siteMigration.split(";")) if (!st.isBlank()) jdbc.execute(st.replaceAll("--.*", "").trim());
         jdbc.update("insert into sys_user_site(user_id,site_code,create_by,create_time) values (1,'AE',1,current_timestamp(3))");
         jdbc.execute("create table noon_sales_item (id bigint auto_increment primary key, site_code varchar(8), item_nr varchar(128), partner_sku varchar(128), sku varchar(128), status varchar(64), fulfillment_model varchar(64), order_ts timestamp(3), shipment_ts timestamp(3), delivered_ts timestamp(3), price_amount decimal(18,4), currency_code char(3), awb_nr varchar(128), source varchar(32), synced_at timestamp(3))");
+        jdbc.execute("create table noon_opening_proposal(site_code varchar(8), partner_sku varchar(128), status varchar(24), snapshot_at timestamp)");
+        jdbc.execute("create table noon_sales_time_basis(site_code varchar(8),item_nr varchar(128),order_raw varchar(96),shipment_raw varchar(96),delivered_raw varchar(96),order_basis varchar(24),shipment_basis varchar(24),delivered_basis varchar(24),synced_at timestamp,primary key(site_code,item_nr))");
         jdbc.execute("create table noon_sales_link (id bigint auto_increment primary key, site_code varchar(8), item_nr varchar(128), sal_order_id bigint, sal_order_item_id bigint, status varchar(32), delivered_at timestamp(3), synced_at timestamp(3), constraint uk_sales_link unique(site_code,item_nr))");
         jdbc.execute("create table sal_order_item (id bigint auto_increment primary key, sku_id bigint, sal_order_id bigint)");
         jdbc.execute("create table noon_return_evidence (id bigint auto_increment primary key, site_code varchar(8), item_nr varchar(128), source_return_no varchar(128), status varchar(32), evidence_note varchar(512), synced_at timestamp(3))");
@@ -68,7 +70,29 @@ class NoonSalesLinkServiceTest
         assertEquals(1, rows.size());
         assertEquals("NO_ORDER_LINK", rows.get(0).decision());
         assertTrue(rows.get(0).note().contains("禁止臆造"));
+        assertTrue(rows.get(0).note().contains("尚未确认期初"));
         assertEquals(null, jdbc.queryForObject("select sal_order_item_id from noon_sales_link where item_nr='AEI-1'", Long.class));
+    }
+
+    @Test
+    void undeliverableAndOutForDeliveryAreNotDelivered()
+    {
+        jdbc.update("insert into noon_sales_item(site_code,item_nr,status) values ('AE','AEI-U','undeliverable')");
+        jdbc.update("insert into noon_sales_item(site_code,item_nr,status) values ('AE','AEI-O','out_for_delivery')");
+        List<SalesLinkRow> rows = service.refresh("AE");
+        assertEquals(2, rows.size());
+        assertTrue(rows.stream().allMatch(row -> "TRACKING".equals(row.decision())));
+    }
+
+    @Test
+    void deliveredAfterTrackingWithoutOrderStillRequiresOrderLink()
+    {
+        jdbc.update("insert into noon_sales_item(site_code,item_nr,status) values ('AE','AEI-T','shipped')");
+        assertEquals("TRACKING", service.refresh("AE").get(0).decision());
+        jdbc.update("update noon_sales_item set status='delivered' where item_nr='AEI-T'");
+        assertEquals("NO_ORDER_LINK", service.refresh("AE").get(0).decision());
+        jdbc.update("update noon_sales_item set status='shipped' where item_nr='AEI-T'");
+        assertEquals("STATE_REGRESSION", service.refresh("AE").get(0).decision());
     }
 
     @Test
@@ -79,6 +103,17 @@ class NoonSalesLinkServiceTest
         List<SalesLinkRow> rows = service.refresh("AE");
         assertEquals("STATE_REGRESSION", rows.get(0).decision());
         assertEquals("READY_FOR_FIFO", jdbc.queryForObject("select status from noon_sales_link where item_nr='AEI-2'", String.class));
+    }
+
+    @Test
+    void refreshPreservesOrderIdentityAndDeliveryEvidence()
+    {
+        jdbc.update("insert into noon_sales_item(site_code,item_nr,status) values ('AE','evidence','shipped')");
+        jdbc.update("insert into noon_sales_link(site_code,item_nr,sal_order_id,sal_order_item_id,status,delivered_at) values ('AE','evidence',12,99,'NO_ORDER_LINK',?)", java.sql.Timestamp.valueOf("2026-11-20 10:00:00"));
+        service.refresh("AE");
+        assertEquals(12L, jdbc.queryForObject("select sal_order_id from noon_sales_link where item_nr='evidence'", Long.class));
+        assertEquals(java.sql.Timestamp.valueOf("2026-11-20 10:00:00"), jdbc.queryForObject("select delivered_at from noon_sales_link where item_nr='evidence'", java.sql.Timestamp.class));
+        assertEquals("STATE_REGRESSION", service.refresh("AE").get(0).decision());
     }
 
     @Test

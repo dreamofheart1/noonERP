@@ -12,8 +12,16 @@ public record FbnInventoryRow(String siteCode, String partnerSku, String sku, St
                 n.path("partner_sku").asText(""),
                 n.path("sku").asText(""),
                 n.path("warehouse_code").asText(""),
-                n.path("saleable").asInt(0),
-                n.path("non_saleable").asInt(0),
-                n.path("qty").asInt(0));
+                requiredQuantity(n, "saleable"),
+                requiredQuantity(n, "non_saleable"),
+                requiredQuantity(n, "qty"));
+    }
+
+    private static int requiredQuantity(JsonNode row, String field)
+    {
+        JsonNode value = row.get(field);
+        if (value == null || !value.isIntegralNumber() || !value.canConvertToInt() || value.intValue() < 0)
+            throw new IllegalStateException("平台库存字段无效：" + field + "，未保存本次快照");
+        return value.intValue();
     }
 }

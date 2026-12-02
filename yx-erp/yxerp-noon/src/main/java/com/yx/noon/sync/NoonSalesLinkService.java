@@ -53,18 +53,20 @@ public class NoonSalesLinkService
             String decision;
             String note;
             Long orderItemId = null;
+            Long orderId = null;
             String storedStatus;
 
             List<Map<String, Object>> linked = jdbc.queryForList(
-                    "SELECT sal_order_item_id,status,delivered_at FROM noon_sales_link WHERE site_code=? AND item_nr=?",
+                    "SELECT sal_order_id,sal_order_item_id,status,delivered_at FROM noon_sales_link WHERE site_code=? AND item_nr=?",
                     site, itemNr);
             if (!linked.isEmpty())
             {
                 String old = String.valueOf(linked.get(0).get("status"));
                 Object oldDeliveredAt = linked.get(0).get("delivered_at");
                 boolean wasDelivered = oldDeliveredAt != null
-                        || old.contains("DELIVER") || "READY_FOR_FIFO".equals(old);
+                        || old.contains("DELIVER") || "READY_FOR_FIFO".equals(old) || "NO_ORDER_LINK".equals(old);
                 orderItemId = (Long) linked.get(0).get("sal_order_item_id");
+                orderId = (Long) linked.get(0).get("sal_order_id");
                 if (wasDelivered && !isDelivered(status))
                 {
                     decision = "STATE_REGRESSION";
@@ -73,9 +75,12 @@ public class NoonSalesLinkService
                 }
                 else
                 {
-                    decision = isDelivered(status) || wasDelivered ? "READY_FOR_FIFO" : "TRACKING";
+                    decision = isDelivered(status) || wasDelivered
+                            ? (orderItemId == null ? "NO_ORDER_LINK" : "READY_FOR_FIFO") : "TRACKING";
                     storedStatus = decision;
-                    note = isDelivered(status) || wasDelivered
+                    note = "NO_ORDER_LINK".equals(decision)
+                            ? "已送达但无 ERP 正式订单行关联，禁止臆造订单/扣库存"
+                            : "READY_FOR_FIFO".equals(decision)
                             ? "已送达：若存在正式订单行与系统事件证据，可走 FIFO 扣减；本服务不自动扣" : "未送达，继续跟踪";
                 }
             }
@@ -87,9 +92,18 @@ public class NoonSalesLinkService
                         ? "已送达但无 ERP 正式订单行关联，禁止臆造订单/扣库存" : "未送达，继续跟踪";
             }
 
+            if ("NO_ORDER_LINK".equals(decision))
+            {
+                String partnerSku = i.get("partner_sku") == null ? "" : String.valueOf(i.get("partner_sku"));
+                List<Map<String, Object>> cutovers = jdbc.queryForList("SELECT MAX(snapshot_at) AS snapshot_at FROM noon_opening_proposal WHERE site_code=? AND partner_sku=? AND status='CONFIRMED'", site, partnerSku);
+                Object cutover = cutovers.isEmpty() ? null : cutovers.get(0).get("snapshot_at");
+                List<String> bases = jdbc.queryForList("SELECT order_basis FROM noon_sales_time_basis WHERE site_code=? AND item_nr=?", String.class, site, itemNr);
+                boolean knownTime = !bases.isEmpty() && ("EXPLICIT".equals(bases.get(0)) || "SAMPLE_UTC".equals(bases.get(0)));
+                note += cutover == null ? "；尚未确认期初，暂不能扣库存" : knownTime ? "；已按时间依据转换，期初前后归属仍需核对" : "；历史时间口径未知，需重新同步并核对";
+            }
             jdbc.update("INSERT INTO noon_sales_link(site_code,item_nr,sal_order_id,sal_order_item_id,status,delivered_at,synced_at) "
-                            + "VALUES(?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE status=VALUES(status),delivered_at=VALUES(delivered_at),synced_at=VALUES(synced_at)",
-                    site, itemNr, orderItemId, orderItemId, storedStatus,
+                            + "VALUES(?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE status=VALUES(status),delivered_at=COALESCE(VALUES(delivered_at),delivered_at),synced_at=VALUES(synced_at)",
+                    site, itemNr, orderId, orderItemId, storedStatus,
                     i.get("delivered_ts"), Timestamp.valueOf(LocalDateTime.now()));
             out.add(new SalesLinkRow(site, itemNr, decision, note));
         }
@@ -119,6 +133,6 @@ public class NoonSalesLinkService
     {
         if (status == null) return false;
         String s = status.trim().toLowerCase();
-        return s.contains("deliver") || s.contains("completed");
+        return "delivered".equals(s);
     }
 }

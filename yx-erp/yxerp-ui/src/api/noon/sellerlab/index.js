@@ -44,3 +44,23 @@ export function refreshSalesLink(siteCode) {
 export function listReturnEvidence(siteCode) {
   return request({ url: BASE + '/return-evidence/list', method: 'get', params: { siteCode } })
 }
+
+// 期初前已下单、截止时未显示送达的候选记录（仅供核对）
+export function listOpeningUnfinished(query) {
+  return request({ url: BASE + '/opening/unfinished-orders', method: 'get', params: query })
+}
+
+export function listFbnWarehouses(siteCode) {
+  return request({ url: BASE + '/fbn-warehouse/candidates', method: 'get', params: { siteCode } })
+}
+export function bindFbnWarehouse(siteCode, warehouseId) {
+  return request({ url: BASE + '/fbn-warehouse/bind', method: 'post', params: { siteCode, warehouseId } })
+}
+
+export function listFbnSystemOnly(siteCode) {
+  return request({ url: BASE + '/fbn-inventory/system-only', method: 'get', params: { siteCode } })
+}
+
+export function confirmOpeningLine(query) {
+  return request({ url: BASE + '/opening/confirm-line', method: 'post', params: query })
+}

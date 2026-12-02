@@ -83,6 +83,20 @@ class MasterDataServiceTest
     }
 
     @Test
+    void storeCanBeCreatedAndEditedBeforeNoonAuthorization()
+    {
+        login(1L);
+        long id = storeService.save(new StoreInput(null, null, "新店铺", null, null, null));
+        StoreRow store = storeService.get(id);
+        assertNull(store.partnerId());
+        assertTrue(store.storeNo().startsWith("STORE-"));
+        storeService.update(id, new StoreInput(store.storeNo(), null, "更新店铺", null, null, "ACTIVE"));
+        assertEquals("更新店铺", storeService.get(id).nameEn());
+        long siteId = siteService.save(new SiteInput("AE", id, "UAE", "AED", null, "Asia/Dubai", "ACTIVE"));
+        assertEquals(id, siteService.get(siteId).storeId());
+    }
+
+    @Test
     void storePermissionsFollowSiteAndAdminRules()
     {
         login(1L);
@@ -742,7 +756,7 @@ class MasterDataServiceTest
         jdbc.update("insert into md_partner_account(project_code,account_name,status) "
                 + "values ('PRJ-1','Partner One','ACTIVE'), ('PRJ-2','Partner Two','INACTIVE')");
         jdbc.execute("create table md_store (id bigint auto_increment primary key, store_no varchar(64) not null, "
-                + "partner_id bigint not null, name_en varchar(256), name_ar varchar(256), legal_entity varchar(256), "
+                + "partner_id bigint, name_en varchar(256), name_ar varchar(256), legal_entity varchar(256), "
                 + "status varchar(16) not null default 'ACTIVE', created_at timestamp(3) not null default current_timestamp(3), "
                 + "constraint uk_store_no unique(store_no))");
         jdbc.execute("create table md_site (id bigint auto_increment primary key, site_code varchar(16) not null, "

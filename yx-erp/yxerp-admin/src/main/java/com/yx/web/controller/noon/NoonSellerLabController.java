@@ -2,6 +2,7 @@ package com.yx.web.controller.noon;
 
 import com.yx.framework.security.site.SiteAuthGuard;
 import com.yx.noon.sync.NoonOpeningService;
+import com.yx.noon.sync.FbnWarehouseBindingService;
 import com.yx.noon.sync.NoonSalesLinkService;
 import com.yx.noon.sync.NoonSellerLabClient;
 import com.yx.noon.sync.NoonSellerLabSyncResult;
@@ -29,14 +30,17 @@ public class NoonSellerLabController
     private final NoonSalesLinkService salesLinkService;
     private final NoonOpeningService openingService;
     private final SiteAuthGuard guard;
+    private final FbnWarehouseBindingService warehouseBinding;
 
     public NoonSellerLabController(NoonSellerLabSyncService service, SiteAuthGuard guard,
-                                   NoonSalesLinkService salesLinkService, NoonOpeningService openingService)
+                                   NoonSalesLinkService salesLinkService, NoonOpeningService openingService,
+                                   FbnWarehouseBindingService warehouseBinding)
     {
         this.service = service;
         this.guard = guard;
         this.salesLinkService = salesLinkService;
         this.openingService = openingService;
+        this.warehouseBinding = warehouseBinding;
     }
 
     @PreAuthorize("@ss.hasPermi('noon:masterdata:sku:save')")
@@ -85,6 +89,13 @@ public class NoonSellerLabController
         return AjaxResult.success(service.compare(siteCode, offset, Math.min(Math.max(limit, 1), 200)));
     }
 
+    @PreAuthorize("@ss.hasPermi('noon:masterdata:sku:list')")
+    @GetMapping("/fbn-inventory/system-only")
+    public AjaxResult systemOnlyInventory(@RequestParam(defaultValue = "AE") String siteCode)
+    {
+        return AjaxResult.success(service.systemOnlyInventory(siteCode));
+    }
+
     @PreAuthorize("@ss.hasPermi('noon:sales:order:list')")
     @GetMapping("/sales/list")
     public AjaxResult listSales(@RequestParam(defaultValue = "AE") String siteCode,
@@ -96,15 +107,54 @@ public class NoonSellerLabController
         return AjaxResult.success(service.listSales(siteCode, offset, Math.min(Math.max(limit, 1), 200), fromDate, toDate));
     }
 
+    @PreAuthorize("@ss.hasPermi('noon:masterdata:warehouse:list')")
+    @GetMapping("/fbn-warehouse/candidates")
+    public AjaxResult fbnWarehouseCandidates(@RequestParam String siteCode)
+    {
+        return AjaxResult.success(warehouseBinding.candidates(siteCode));
+    }
+
+    @PreAuthorize("@ss.hasPermi('noon:masterdata:warehouse:save')")
+    @PostMapping("/fbn-warehouse/bind")
+    public AjaxResult bindFbnWarehouse(@RequestParam String siteCode, @RequestParam long warehouseId)
+    {
+        String operator = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication().getName();
+        warehouseBinding.bind(siteCode, warehouseId, operator);
+        return AjaxResult.success();
+    }
+
     // ===== 期初建议/确认：generate 只读；confirm 才建账，需显式确认人和真实成本 =====
     @PreAuthorize("@ss.hasPermi('noon:masterdata:sku:save')")
     @PostMapping("/opening/proposal")
     public AjaxResult openingProposal(@RequestParam(defaultValue = "AE") String siteCode,
                                       @RequestParam String proposalNo,
-                                      @RequestParam(required = false) String asOfDate)
+                                      @RequestParam(required = false) String asOfDate,
+                                      @RequestParam(required = false) String partnerSku)
     {
         guard.requireSite(NoonSellerLabClient.requireSite(siteCode));
-        return AjaxResult.success(openingService.generate(siteCode, proposalNo, asOfDate));
+        return AjaxResult.success(openingService.generate(siteCode, proposalNo, asOfDate, partnerSku));
+    }
+
+    @PreAuthorize("@ss.hasPermi('noon:masterdata:sku:list')")
+    @GetMapping("/opening/unfinished-orders")
+    public AjaxResult unfinishedOpeningOrders(@RequestParam(defaultValue = "AE") String siteCode,
+                                              @RequestParam String asOfDate)
+    {
+        return AjaxResult.success(openingService.unfinishedOrders(siteCode, asOfDate));
+    }
+
+    @PreAuthorize("@ss.hasPermi('noon:masterdata:sku:save')")
+    @PostMapping("/opening/confirm-line")
+    public AjaxResult confirmOpeningLine(@RequestParam String siteCode, @RequestParam String proposalNo,
+                                         @RequestParam String partnerSku,
+                                         @RequestParam(required = false) Integer expectedCurrentSaleable,
+                                         @RequestParam(required = false) Integer expectedCurrentNonSaleable,
+                                         @RequestParam int targetSaleable, @RequestParam int targetNonSaleable,
+                                         @RequestParam(required = false) java.math.BigDecimal unitCostCny)
+    {
+        String operator = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication().getName();
+        return AjaxResult.success(openingService.confirmLine(siteCode, proposalNo, partnerSku, operator,
+                expectedCurrentSaleable, expectedCurrentNonSaleable, targetSaleable, targetNonSaleable, unitCostCny));
     }
 
     @PreAuthorize("@ss.hasPermi('noon:masterdata:sku:save')")
@@ -114,10 +164,7 @@ public class NoonSellerLabController
                                      @RequestParam java.math.BigDecimal unitCost)
     {
         guard.requireSite(NoonSellerLabClient.requireSite(siteCode));
-        String operator = org.springframework.security.core.context.SecurityContextHolder.getContext()
-                .getAuthentication() == null ? "" : org.springframework.security.core.context.SecurityContextHolder
-                .getContext().getAuthentication().getName();
-        return AjaxResult.success(openingService.confirm(siteCode, proposalNo, operator, unitCost));
+        throw new IllegalArgumentException("旧版批量确认已停用，请在期初清单逐商品核对数量和真实成本");
     }
 
     @PreAuthorize("@ss.hasPermi('noon:masterdata:sku:save')")

@@ -105,8 +105,15 @@ public class FifoConsumptionService
             String sourceEventId,
             Long salOrderItemId,
             List<DeliveryLine> lines,
-            String rawPayload)
-    { }
+            String rawPayload,
+            Long warehouseId)
+    {
+        public DeliveryInput(String siteCode, String sourceEventId, Long salOrderItemId,
+                             List<DeliveryLine> lines, String rawPayload)
+        {
+            this(siteCode, sourceEventId, salOrderItemId, lines, rawPayload, null);
+        }
+    }
 
     /** 父订单行真实值：站点/SKU/订单号/可投数量只从数据库取。 */
     private record ParentItem(String siteCode, Long skuId, Long salOrderId, int qty, int qtyDelivered, int qtyCancelled) { }
@@ -205,7 +212,7 @@ public class FifoConsumptionService
                                java.util.Map<LedgerKey, Integer> allocatedPerLedger)
     {
         int remaining = line.qty();
-        for (Batch batch : openBatches(in.siteCode(), line.skuId()))
+        for (Batch batch : openBatches(in.siteCode(), line.skuId(), in.warehouseId()))
         {
             if (remaining <= 0) break;
             int freeInBatch = batch.qtyRemaining() - allocatedPerBatch.getOrDefault(batch.id(), 0);
@@ -333,12 +340,12 @@ public class FifoConsumptionService
     private record Allocation(Batch batch, Long skuId, int qty) { }
 
     /** FIFO 候选批次：仅请求站点、status=OPEN、qty_remaining>0，按 received_at,id 排序，FOR UPDATE 当前读锁定。 */
-    private List<Batch> openBatches(String siteCode, Long skuId)
+    private List<Batch> openBatches(String siteCode, Long skuId, Long warehouseId)
     {
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT id,sku_id,warehouse_id,qty_remaining,unit_cost,received_at FROM inv_batch "
                         + "WHERE sku_id=? AND site_code=? AND status='OPEN' AND qty_remaining>0 "
-                        + "ORDER BY received_at ASC, id ASC FOR UPDATE", skuId, siteCode);
+                        + "AND (? IS NULL OR warehouse_id=?) ORDER BY received_at ASC, id ASC FOR UPDATE", skuId, siteCode, warehouseId, warehouseId);
         List<Batch> batches = new ArrayList<>();
         for (Map<String, Object> row : rows)
             batches.add(new Batch(((Number) row.get("id")).longValue(),
@@ -384,8 +391,8 @@ public class FifoConsumptionService
     private Result checkIdempotent(DeliveryInput in, ParentItem parent, String bizEventKey, long actor)
     {
         List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT id,qty,sku_id,sal_order_item_id FROM inv_batch_consumption "
-                        + "WHERE biz_event_key=? ORDER BY id FOR UPDATE", bizEventKey);
+                "SELECT c.id,c.qty,c.sku_id,c.sal_order_item_id,b.warehouse_id FROM inv_batch_consumption c JOIN inv_batch b ON b.id=c.batch_id "
+                        + "WHERE c.biz_event_key=? ORDER BY c.id FOR UPDATE", bizEventKey);
         if (rows.isEmpty()) return null;
         if (sameDeliveryBusiness(rows, parent, in))
             return new Result(Outcome.POSTED, ((Number) rows.get(0).get("id")).longValue(), null, "ALREADY_POSTED");
@@ -402,7 +409,8 @@ public class FifoConsumptionService
         if (rows.isEmpty()) return false;
         long itemId = in.salOrderItemId();
         for (Map<String, Object> row : rows)
-            if (((Number) row.get("sal_order_item_id")).longValue() != itemId) return false;
+            if (((Number) row.get("sal_order_item_id")).longValue() != itemId ||
+                    (in.warehouseId() != null && ((Number) row.get("warehouse_id")).longValue() != in.warehouseId())) return false;
 
         java.util.Map<Long, Long> posted = new java.util.HashMap<>();
         for (Map<String, Object> row : rows)
@@ -553,7 +561,7 @@ public class FifoConsumptionService
         if (in == null || !hasText(in.siteCode()) || !hasText(in.sourceEventId())
                 || in.salOrderItemId() == null || in.salOrderItemId() <= 0
                 || in.lines() == null || in.lines().isEmpty()
-                || !hasText(in.rawPayload()))
+                || !hasText(in.rawPayload()) || (in.warehouseId() != null && in.warehouseId() <= 0))
             throw new IllegalArgumentException("妥投出库参数无效");
         for (DeliveryLine line : in.lines())
             if (line == null || line.skuId() == null || line.skuId() <= 0 || line.qty() <= 0)
