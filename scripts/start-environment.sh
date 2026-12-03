@@ -11,21 +11,30 @@ case "$MODE" in
   *) echo '无效的环境'; exit 1 ;;
 esac
 if [ ! -f "$CONFIG" ]; then echo "缺少配置：$CONFIG"; exit 1; fi
-for cmd in java node npm python3 curl lsof; do command -v "$cmd" >/dev/null || { echo "缺少命令：$cmd"; exit 1; }; done
+for cmd in java node npm python3 curl; do command -v "$cmd" >/dev/null || { echo "缺少命令：$cmd"; exit 1; }; done
 UI="$ROOT/yx-erp/yxerp-ui"
 JAR="$ROOT/yx-erp/yxerp-admin/target/yxerp-admin.jar"
 [ -f "$JAR" ] || { echo '缺少后端构建文件，请先用 Maven 构建项目。'; exit 1; }
 [ -d "$UI/node_modules" ] || { echo '缺少前端依赖，请先在前端目录安装依赖。'; exit 1; }
-if [ "$MODE" = prod ]; then
-  if lsof -nP -iTCP:8080 -sTCP:LISTEN -t >/dev/null || lsof -nP -iTCP:8081 -sTCP:LISTEN -t >/dev/null; then
-    echo '8080 或 8081 已被占用，请先停止占用端口的服务。'; exit 1
-  fi
-  (cd "$UI" && VITE_APP_BASE_API=/prod-api VITE_APP_TITLE='Noon ERP' npm run build:prod)
-else
-  if lsof -nP -iTCP:8080 -sTCP:LISTEN -t >/dev/null || lsof -nP -iTCP:8081 -sTCP:LISTEN -t >/dev/null; then
-    echo '8080 或 8081 已有服务运行；请确认环境后再启动，未更改运行中的服务。'; exit 1
-  fi
+if ! python3 - <<'PYPORT'
+import socket, sys
+for port in (8080, 8081):
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.bind(('0.0.0.0', port))
+    except OSError:
+        print(f'端口 {port} 已被占用或无法绑定；请先检查现有服务。', file=sys.stderr)
+        sys.exit(1)
+    finally:
+        sock.close()
+PYPORT
+then
+  exit 1
 fi
+if [ "$MODE" = prod ]; then
+  (cd "$UI" && VITE_APP_BASE_API=/prod-api VITE_APP_TITLE='Noon ERP' npm run build:prod)
+fi
+
 start_detached() {
   local logfile="$1"; shift
   python3 - "$logfile" "$@" <<'PY'

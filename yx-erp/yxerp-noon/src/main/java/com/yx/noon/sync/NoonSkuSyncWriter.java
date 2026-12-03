@@ -130,7 +130,7 @@ public class NoonSkuSyncWriter
         long id = ((Number) rows.get(0).get("id")).longValue();
         Map<String, Object> before = findMapping(id);
         jdbc.update("UPDATE md_partner_sku SET sku_id=?,offer_code=?,barcode=?,noon_sku=?,"
-                        + "image_url=COALESCE(?,image_url),live_status=?,offer_issues=?,synced_at=? WHERE id=? AND site_code=?",
+                        + "image_url=COALESCE(?,image_url),live_status=COALESCE(?,live_status),offer_issues=?,synced_at=? WHERE id=? AND site_code=?",
                 skuId, value(offer.offerCode()), value(barcode(offer)), value(offer.noonSku()),
                 value(offer.imageUrl()), offer.liveStatus(), offer.issuesJson() == null ? "[]" : offer.issuesJson(),
                 syncedAt, id, siteCode);

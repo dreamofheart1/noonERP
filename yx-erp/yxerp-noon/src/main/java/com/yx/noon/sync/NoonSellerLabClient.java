@@ -172,7 +172,7 @@ public class NoonSellerLabClient
     /** 上次 ASN 同步是否因 maxPages 截断。 */
     public boolean isLastAsnTruncated() { return lastAsnTruncated; }
 
-    private JsonNode get(String url, String site)
+    JsonNode get(String url, String site)
     {
         HttpRequest request = HttpRequest.newBuilder(URI.create(url))
                 .header("User-Agent", "NoonErpSync/1.0")
@@ -180,12 +180,13 @@ public class NoonSellerLabClient
                 .header("Cookie", api.sessionCookie())
                 .header("X-Project", api.projectCode())
                 .header("Country-Code", site.toLowerCase(Locale.ROOT))
+                .header("X-Country-Code", site.toLowerCase(Locale.ROOT))
                 .header("X-Locale", "en-" + site.toLowerCase(Locale.ROOT))
                 .GET().timeout(Duration.ofSeconds(25)).build();
         return send(request);
     }
 
-    private JsonNode post(String url, String site, String body)
+    JsonNode post(String url, String site, String body)
     {
         HttpRequest request = HttpRequest.newBuilder(URI.create(url))
                 .header("User-Agent", "NoonErpSync/1.0")
@@ -194,6 +195,7 @@ public class NoonSellerLabClient
                 .header("Cookie", api.sessionCookie())
                 .header("X-Project", api.projectCode())
                 .header("Country-Code", site.toLowerCase(Locale.ROOT))
+                .header("X-Country-Code", site.toLowerCase(Locale.ROOT))
                 .header("X-Locale", "en-" + site.toLowerCase(Locale.ROOT))
                 .POST(HttpRequest.BodyPublishers.ofString(body)).timeout(Duration.ofSeconds(25)).build();
         return send(request);

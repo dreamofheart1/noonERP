@@ -7,6 +7,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -37,6 +38,14 @@ public class NoonSkuSyncController
             throw new IllegalArgumentException("当前只开放 AE 站点同步");
         NoonSkuSyncResult result = service.sync("AE");
         return AjaxResult.success(result);
+    }
+
+    @PreAuthorize("@ss.hasPermi('noon:masterdata:sku:save')")
+    @GetMapping("/sku/progress")
+    public AjaxResult progress()
+    {
+        guard.requireSite("AE");
+        return AjaxResult.success(service.progress());
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

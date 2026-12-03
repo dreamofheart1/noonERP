@@ -31,7 +31,7 @@
       <el-col :span="1.5"><el-button type="success" plain icon="Edit" :disabled="single" @click="handleUpdate" v-hasPermi="['noon:masterdata:partnerSku:save']">修改</el-button></el-col>
       <el-col :span="1.5"><el-button type="warning" plain icon="Close" :disabled="single" @click="handleDisable" v-hasPermi="['noon:masterdata:partnerSku:status']">停用</el-button></el-col>
       <el-col :span="1.5"><el-button type="primary" plain icon="Check" :disabled="single" @click="handleEnable" v-hasPermi="['noon:masterdata:partnerSku:status']">启用</el-button></el-col>
-      <el-col :span="1.5"><el-button type="warning" plain icon="RefreshRight" @click="handleSyncNoon" v-hasPermi="['noon:masterdata:partnerSku:save']">从Noon同步(AE)</el-button></el-col>
+      <el-col :span="1.5"><NoonSyncButton @completed="getList" v-hasPermi="['noon:masterdata:sku:save']" /></el-col>
       <right-toolbar v-model:showSearch="showSearch" @queryTable="getList" />
     </el-row>
     <el-table v-loading="loading" :data="partnerSkuList" @selection-change="handleSelectionChange" @expand-change="handleExpandChange" border>
@@ -92,8 +92,9 @@
           <el-tag :type="scope.row.status === 'ACTIVE' ? 'success' : 'info'">{{ scope.row.status === 'ACTIVE' ? '启用' : '停用' }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" align="center" class-name="small-padding fixed-width" width="180">
+      <el-table-column label="操作" align="center" class-name="small-padding fixed-width" width="245">
         <template #default="scope">
+          <el-button link type="primary" icon="Printer" @click="labelPrint.open(scope.row)">打印标签</el-button>
           <el-button link type="primary" icon="Edit" @click="handleUpdate(scope.row)" v-hasPermi="['noon:masterdata:partnerSku:save']">修改</el-button>
           <el-button link type="warning" icon="Close" @click="handleStatus(scope.row, 'INACTIVE')" v-if="scope.row.status === 'ACTIVE'" v-hasPermi="['noon:masterdata:partnerSku:status']">停用</el-button>
           <el-button link type="primary" icon="Check" @click="handleStatus(scope.row, 'ACTIVE')" v-if="scope.row.status === 'INACTIVE'" v-hasPermi="['noon:masterdata:partnerSku:status']">启用</el-button>
@@ -101,6 +102,7 @@
       </el-table-column>
     </el-table>
     <pagination v-show="total > 0" :total="total" v-model:page="queryParams.pageNum" v-model:limit="queryParams.limit" @update:limit="queryParams.pageNum = 1" @pagination="getList" />
+    <LabelPrint ref="labelPrint" />
     <el-dialog :title="title" v-model="open" width="600px" append-to-body>
       <el-form ref="partnerSkuRef" :model="form" :rules="rules" label-width="110px">
       <el-form-item label="Partner SKU" prop="partnerSku">
@@ -142,9 +144,11 @@
 </template>
 
 <script setup name="PartnerSku">
+import NoonSyncButton from "../components/NoonSyncButton.vue"
+import LabelPrint from "./components/LabelPrint.vue"
 import { listPartnerSku, getPartnerSku, addPartnerSku, updatePartnerSku, changePartnerSkuStatus, getPartnerSkuQuantity } from "@/api/noon/masterdata/partnerSku"
-import { syncNoonSku } from "@/api/noon/masterdata/sku"
 const { proxy } = getCurrentInstance()
+const labelPrint = ref(null)
 const partnerSkuList = ref([])
 const open = ref(false)
 const loading = ref(true)
@@ -220,17 +224,7 @@ function handleStatus(row, status) {
 }
 function handleDisable() { const id = ids.value[0]; if (id) changePartnerSkuStatus(id, 'INACTIVE').then(() => { proxy.$modal.msgSuccess("已停用"); getList() }) }
 function handleEnable() { const id = ids.value[0]; if (id) changePartnerSkuStatus(id, 'ACTIVE').then(() => { proxy.$modal.msgSuccess("已启用"); getList() }) }
-function handleSyncNoon() {
-  proxy.$modal.confirm('将调用 Noon 官方接口拉取 AE 站点真实商品，更新 SKU 与 Partner SKU 映射。是否继续？').then(() => {
-    loading.value = true
-    syncNoonSku('AE').then(res => {
-      loading.value = false
-      const r = res.data || {}
-      proxy.$modal.msgSuccess(`映射新增${r.mappingCreated || 0}/更新${r.mappingUpdated || 0}，跳过${r.skipped || 0}，失败${r.failed || 0}`)
-      getList()
-    }).catch(() => { loading.value = false })
-  }).catch(() => {})
-}
+
 getList()
 </script>
 

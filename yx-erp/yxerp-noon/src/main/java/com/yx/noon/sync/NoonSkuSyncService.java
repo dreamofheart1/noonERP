@@ -1,6 +1,5 @@
 package com.yx.noon.sync;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
@@ -13,10 +12,17 @@ import org.springframework.stereotype.Service;
 @Service
 public class NoonSkuSyncService
 {
-    private final NoonApiClient client;
+    private final NoonCatalogClient client;
     private final NoonSkuSyncWriter writer;
+    private volatile Progress progress = new Progress(false, "IDLE", 0, 0);
+    public record Progress(boolean running, String phase, int read, int total) {}
+    public Progress progress() { return progress; }
+    private synchronized void begin() {
+        if (progress.running()) throw new IllegalStateException("商品同步正在进行，请等待完成");
+        progress = new Progress(true, "CONNECTING", 0, 0);
+    }
 
-    public NoonSkuSyncService(NoonApiClient client, NoonSkuSyncWriter writer)
+    public NoonSkuSyncService(NoonCatalogClient client, NoonSkuSyncWriter writer)
     {
         this.client = client;
         this.writer = writer;
@@ -28,41 +34,28 @@ public class NoonSkuSyncService
         if (!"AE".equals(site))
             throw new IllegalArgumentException("Noon SKU 同步当前仅支持 AE 站点，收到: " + siteCode);
 
-        List<NoonCatalogSku> catalog = client.listPartnerSkus(site);
-        if (catalog.isEmpty())
-            return NoonSkuSyncResult.empty(site, "Noon 导出清单为空，未写入任何数据");
-
-        List<NoonOfferInfo> offers = new ArrayList<>();
-        int skipped = 0;
-        int failed = 0;
-        for (NoonCatalogSku row : catalog)
+        begin();
+        try
         {
-            try
+            List<NoonOfferInfo> offers = client.listCatalog(site,
+                    (read, total) -> progress = new Progress(true, "READING", read, total));
+            if (offers.isEmpty())
             {
-                NoonOfferInfo offer = client.getOffer(row.partnerSku());
-                if (offer == null)
-                {
-                    skipped++;
-                    continue;
-                }
-                offers.add(new NoonOfferInfo(
-                        offer.partnerSku(), offer.noonSku(), row.barcode(), offer.title(), offer.brand(),
-                        offer.offerCode(), offer.isActive(), offer.liveStatus(),
-                        offer.issuesJson(), offer.priceAmount(), offer.currency(), offer.imageUrl()));
+                progress = new Progress(false, "DONE", 0, 0);
+                return NoonSkuSyncResult.empty(site, "Noon 商品目录为空，未写入任何数据");
             }
-            catch (RuntimeException e)
-            {
-                failed++;
-            }
+            progress = new Progress(true, "SAVING", offers.size(), offers.size());
+            NoonSkuSyncWriter.Counters counters = writer.persist(site, offers);
+            progress = new Progress(false, "DONE", offers.size(), offers.size());
+            return new NoonSkuSyncResult(site, offers.size(), offers.size(),
+                    counters.skuCreated(), counters.skuUpdated(), counters.mappingCreated(), counters.mappingUpdated(),
+                    0, 0, "商品目录同步完成");
         }
-
-        if (offers.isEmpty())
-            return new NoonSkuSyncResult(site, catalog.size(), 0, 0, 0, 0, 0,
-                    skipped, failed, "未取得 AE Offer，未写入任何数据");
-
-        NoonSkuSyncWriter.Counters counters = writer.persist(site, offers);
-        return new NoonSkuSyncResult(site, catalog.size(), offers.size(),
-                counters.skuCreated(), counters.skuUpdated(), counters.mappingCreated(), counters.mappingUpdated(),
-                skipped, failed, "同步完成");
+        catch (RuntimeException e)
+        {
+            Progress last = progress;
+            progress = new Progress(false, "FAILED", last.read(), last.total());
+            throw e;
+        }
     }
 }

@@ -29,5 +29,10 @@ export function changeSkuStatus(id, status) {
 
 // 从 Noon 平台同步 AE 商品到 SKU 管理与 Partner SKU 映射
 export function syncNoonSku(siteCode = 'AE') {
-  return request({ url: '/noon/sync/sku', method: 'post', params: { siteCode } })
+  return request({ url: '/noon/sync/sku', method: 'post', params: { siteCode }, timeout: 180000 })
+}
+
+// 查询本系统内的同步进度，不请求 Noon
+export function getNoonSkuSyncProgress() {
+  return request({ url: '/noon/sync/sku/progress', method: 'get', timeout: 10000 })
 }
