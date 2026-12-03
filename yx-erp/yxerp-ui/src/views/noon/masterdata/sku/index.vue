@@ -29,10 +29,13 @@
       <el-col :span="1.5"><el-button type="warning" plain icon="Close" :disabled="single" @click="handleDisable" v-hasPermi="['noon:masterdata:sku:status']">停用</el-button></el-col>
       <el-col :span="1.5"><el-button type="primary" plain icon="Check" :disabled="single" @click="handleEnable" v-hasPermi="['noon:masterdata:sku:status']">启用</el-button></el-col>
       <el-col :span="1.5"><NoonSyncButton @completed="getList" v-hasPermi="['noon:masterdata:sku:save']" /></el-col>
+      <el-col :span="1.5"><el-button type="primary" plain :disabled="ids.length === 0" @click="openSpu" v-hasPermi="['noon:masterdata:sku:save']">设置 SPU</el-button></el-col>
+      <el-col :span="1.5"><el-button plain :disabled="ids.length === 0" @click="removeSpu" v-hasPermi="['noon:masterdata:sku:save']">移出分组</el-button></el-col>
+      <el-col :span="1.5"><el-button type="success" plain :disabled="ids.length === 0" @click="purchaseSelected" v-hasPermi="['noon:purchasing:order:add']">所选转采购</el-button></el-col>
       <el-col :span="1.5"><el-button plain icon="Sort" @click="openSort" v-hasPermi="['noon:masterdata:sku:save']">排序设置</el-button></el-col>
       <right-toolbar v-model:showSearch="showSearch" @queryTable="getList" />
     </el-row>
-    <el-table v-loading="loading" :data="skuList" @selection-change="handleSelectionChange" border>
+    <el-table ref="skuTable" v-loading="loading" :data="skuList" row-key="nodeKey" :tree-props="{ children: 'children', checkStrictly: true }" @select="handleTreeSelect" @selection-change="handleSelectionChange" border>
       <el-table-column type="selection" width="55" align="center" />
       <el-table-column label="商品图" align="center" width="100">
         <template #default="scope">
@@ -43,7 +46,7 @@
           <span v-else class="image-empty">暂无图片</span>
         </template>
       </el-table-column>
-      <el-table-column label="SKU编码" align="center" prop="skuCode" show-overflow-tooltip />
+      <el-table-column label="SKU / 商品组" align="center" prop="skuCode" show-overflow-tooltip><template #default="scope">{{ scope.row.isGroup ? scope.row.groupName + '（' + scope.row.children.length + ' 个 SKU）' : scope.row.skuCode }}</template></el-table-column>
       <el-table-column label="SPU编码" align="center" prop="spuId" show-overflow-tooltip />
       <el-table-column label="英文名" align="center" prop="nameEn" show-overflow-tooltip />
       <el-table-column label="Noon类目码" align="center" prop="categoryCode" show-overflow-tooltip />
@@ -51,24 +54,35 @@
       <el-table-column label="品牌" align="center" prop="brand" show-overflow-tooltip />
       <el-table-column label="状态" align="center" prop="status">
         <template #default="scope">
-          <el-tag :type="scope.row.status === 'ACTIVE' ? 'success' : 'info'">{{ scope.row.status === 'ACTIVE' ? '启用' : '停用' }}</el-tag>
+          <el-tag v-if="!scope.row.isGroup" :type="scope.row.status === 'ACTIVE' ? 'success' : 'info'">{{ scope.row.status === 'ACTIVE' ? '启用' : '停用' }}</el-tag><span v-else>商品组</span>
         </template>
       </el-table-column>
       <el-table-column label="操作" align="center" class-name="small-padding fixed-width" width="260">
         <template #default="scope">
+          <el-button v-if="scope.row.isGroup" link type="success" icon="ShoppingCart" @click="purchaseGroup(scope.row)" v-hasPermi="['noon:purchasing:order:add']">整组转采购</el-button>
+          <template v-else>
           <el-button link type="success" icon="ShoppingCart" @click="toPurchaseOrder(scope.row)" v-if="scope.row.status === 'ACTIVE'" v-hasPermi="['noon:purchasing:order:add']">转采购</el-button>
           <el-button link type="primary" icon="Edit" @click="handleUpdate(scope.row)" v-hasPermi="['noon:masterdata:sku:save']">修改</el-button>
           <el-button link type="warning" icon="Close" @click="handleStatus(scope.row, 'INACTIVE')" v-if="scope.row.status === 'ACTIVE'" v-hasPermi="['noon:masterdata:sku:status']">停用</el-button>
           <el-button link type="primary" icon="Check" @click="handleStatus(scope.row, 'ACTIVE')" v-if="scope.row.status === 'INACTIVE'" v-hasPermi="['noon:masterdata:sku:status']">启用</el-button>
+          </template>
         </template>
       </el-table-column>
     </el-table>
     <pagination v-show="total > 0" :total="total" v-model:page="queryParams.pageNum" v-model:limit="queryParams.limit" @update:limit="queryParams.pageNum = 1" @pagination="getList" />
+    <el-dialog v-model="spuOpen" title="设置商品组（SPU）" width="520px" append-to-body>
+      <p>已选择 {{ ids.length }} 个 SKU，设置后仍分别管理库存和采购。</p>
+      <el-form label-width="100px">
+        <el-form-item label="SPU 编码"><el-select v-model="spuCode" filterable allow-create default-first-option placeholder="选择已有编码或输入新编码" style="width:100%"><el-option v-for="o in spuOptions" :key="o.code" :label="o.name + '（' + o.code + '）'" :value="o.code" /></el-select></el-form-item>
+        <el-form-item v-if="!spuOptions.some(o => o.code === spuCode)" label="商品组名称"><el-input v-model="spuName" placeholder="新建时填写，可留空使用编码" /></el-form-item>
+      </el-form>
+      <template #footer><el-button @click="spuOpen=false">取消</el-button><el-button type="primary" :loading="spuSaving" @click="saveSpu">保存</el-button></template>
+    </el-dialog>
     <el-dialog v-model="sortOpen" title="SKU 排序设置" width="min(1100px, 94vw)" append-to-body :close-on-click-modal="false" :before-close="closeSort">
-      <div style="margin-bottom:12px;color:#606266">序号越小越靠前；留空的商品按原顺序排列。可跨页调整，最后一起保存。</div>
+      <div style="margin-bottom:12px;color:#606266">组和未分组商品混排；展开组可设置组内顺序。序号越小越靠前，留空按原顺序排列。</div>
       <el-input v-model="sortSearch" placeholder="搜索 SKU 编码" clearable style="width:240px;margin-bottom:12px" @keyup.enter="searchSort" @clear="searchSort" />
       <el-button icon="Search" @click="searchSort">搜索</el-button>
-      <el-table :data="sortRows" v-loading="sortLoading" height="min(65vh, 650px)" border>
+      <el-table :data="sortRows" v-loading="sortLoading" height="min(65vh, 650px)" row-key="nodeKey" :tree-props="{ children: 'children' }" border>
         <el-table-column label="商品图" width="85" align="center">
           <template #default="scope">
             <el-image v-if="scope.row.imageUrl" :src="scope.row.imageUrl" :preview-src-list="[scope.row.imageUrl]" fit="cover" style="width:56px;height:56px;border-radius:4px">
@@ -77,7 +91,7 @@
             <div v-else class="image-empty">暂无图片</div>
           </template>
         </el-table-column>
-        <el-table-column label="SKU编码" prop="skuCode" min-width="160" show-overflow-tooltip />
+        <el-table-column label="商品组 / SKU" prop="skuCode" min-width="160" show-overflow-tooltip><template #default="scope">{{ scope.row.isGroup ? scope.row.groupName + '（组）' : scope.row.skuCode }}</template></el-table-column>
         <el-table-column label="商品名称" prop="nameEn" min-width="200" show-overflow-tooltip />
         <el-table-column label="排序序号" width="175" align="center"><template #default="scope">
           <el-input-number v-model="scope.row.sortOrder" :min="0" :max="999999" :precision="0" controls-position="right" style="width:135px" @change="markSort(scope.row)" />
@@ -134,7 +148,7 @@
 
 <script setup name="Sku">
 import NoonSyncButton from "../components/NoonSyncButton.vue"
-import { listSku, getSku, addSku, updateSku, changeSkuStatus, updateSkuSort } from "@/api/noon/masterdata/sku"
+import { listSkuGroups, listSpuOptions, assignSpu, unassignSpu, updateGroupSort, getSku, addSku, updateSku, changeSkuStatus } from "@/api/noon/masterdata/sku"
 import { useRouter } from "vue-router"
 const { proxy } = getCurrentInstance()
 const router = useRouter()
@@ -149,13 +163,23 @@ function closeSort(done) {
   if (Object.keys(sortEdits).length) proxy.$modal.confirm('还有未保存的排序，确定关闭吗？').then(close).catch(() => {})
   else close()
 }
-function markSort(row) { sortEdits[row.id] = { id: row.id, sortOrder: row.sortOrder ?? null } }
+function markSort(row) { sortEdits[row.nodeKey] = row.isGroup ? { code: row.spuId, sortOrder: row.sortOrder ?? null, group: true } : { id: row.id, sortOrder: row.sortOrder ?? null, group: false } }
+function renderGroup(g) {
+  const children = g.children.map(x => ({ ...x, nodeKey: 'sku:' + x.id, isGroup: false }))
+  if (!g.grouped) return children[0]
+  return { nodeKey: g.key, isGroup: true, groupName: g.name, spuId: g.code, sortOrder: g.sortOrder, imageUrl: children[0]?.imageUrl, nameEn: g.name, children }
+}
+function applySortEdits(row) {
+  if (row.nodeKey in sortEdits) row.sortOrder = sortEdits[row.nodeKey].sortOrder
+  if (row.children) row.children.forEach(applySortEdits)
+  return row
+}
 async function loadSort() {
   sortLoading.value = true
   try {
-    const res = await listSku({ offset: (sortPage.value - 1) * sortLimit.value, limit: sortLimit.value, skuCode: sortSearch.value || undefined })
+    const res = await listSkuGroups({ offset: (sortPage.value - 1) * sortLimit.value, limit: sortLimit.value, keyword: sortSearch.value || undefined })
     const data = res.data || {}; sortTotal.value = Number(data.total || 0)
-    sortRows.value = (data.rows || []).map(row => ({ ...row, sortOrder: sortEdits[row.id]?.sortOrder ?? (row.id in sortEdits ? null : row.sortOrder) }))
+    sortRows.value = (data.rows || []).map(g => applySortEdits(renderGroup(g)))
   } finally { sortLoading.value = false }
 }
 function searchSort() { sortPage.value = 1; loadSort() }
@@ -164,10 +188,43 @@ async function saveSort() {
   if (!edits.length) { sortOpen.value = false; return }
   if (edits.length > 200) { proxy.$modal.msgWarning('一次最多保存 200 条，请分批保存'); return }
   sortSaving.value = true
-  try { await updateSkuSort(edits); clearSortEdits(); sortOpen.value = false; queryParams.value.pageNum = 1; getList(); proxy.$modal.msgSuccess('排序已保存') }
+  try { await updateGroupSort({ groups: edits.filter(x => x.group).map(({code,sortOrder}) => ({code,sortOrder})), skus: edits.filter(x => !x.group).map(({id,sortOrder}) => ({id,sortOrder})) }); clearSortEdits(); sortOpen.value = false; queryParams.value.pageNum = 1; getList(); proxy.$modal.msgSuccess('排序已保存') }
   finally { sortSaving.value = false }
 }
+const spuOpen = ref(false), spuSaving = ref(false), spuCode = ref(''), spuName = ref(''), spuOptions = ref([]), selectedRows = ref([])
+async function openSpu() {
+  if (!ids.value.length) return
+  const res = await listSpuOptions(); spuOptions.value = res.data || []
+  spuCode.value = ''; spuName.value = ''; spuOpen.value = true
+}
+async function saveSpu() {
+  const code = spuCode.value.trim()
+  if (!code) { proxy.$modal.msgWarning('请选择或输入 SPU 编码'); return }
+  const others = selectedRows.value.filter(r => r.spuId && r.spuId !== code)
+  if (others.length) {
+    try { await proxy.$modal.confirm(`${others.length} 个 SKU 已属于其他商品组，确定调整吗？`) } catch { return }
+  }
+  spuSaving.value = true
+  try { await assignSpu({ ids: ids.value, code, name: spuName.value, overwrite: others.length > 0 }); spuOpen.value = false; proxy.$modal.msgSuccess('商品组已保存'); getList() }
+  finally { spuSaving.value = false }
+}
+async function removeSpu() {
+  if (!ids.value.length) return
+  try { await proxy.$modal.confirm(`将选中的 ${ids.value.length} 个 SKU 移出商品组？原有 SKU 和排序号保留。`) } catch { return }
+  await unassignSpu(ids.value); proxy.$modal.msgSuccess('已移出分组'); getList()
+}
+function purchaseRows(rows) {
+  const active = rows.filter(r => r.status === 'ACTIVE')
+  if (active.length !== rows.length) { proxy.$modal.msgWarning('所选商品包含已停用 SKU，请先取消选择'); return }
+  const values = [...new Set(active.map(r => r.id))]
+  if (!values.length) return
+  if (values.length > 100) { proxy.$modal.msgWarning('一次最多选择 100 个 SKU，请分批采购'); return }
+  router.push({ path: '/noon-purchasing/order', query: { skuIds: values.join(',') } })
+}
+function purchaseSelected() { purchaseRows(selectedRows.value) }
+function purchaseGroup(group) { purchaseRows(group.children) }
 const skuList = ref([])
+const skuTable = ref(null)
 const open = ref(false)
 const loading = ref(true)
 const showSearch = ref(true)
@@ -191,11 +248,11 @@ const data = reactive({
 const { queryParams, form, rules } = toRefs(data)
 function getList() {
   loading.value = true
-  const { pageNum, ...rest } = queryParams.value
-  const params = { ...rest, offset: (pageNum - 1) * queryParams.value.limit }
-  listSku(params).then(res => {
+  const { pageNum, limit, skuCode, ...rest } = queryParams.value
+  const params = { ...rest, keyword: skuCode, limit, offset: (pageNum - 1) * limit }
+  listSkuGroups(params).then(res => {
     const payload = res.data || {}
-    skuList.value = Array.isArray(payload.rows) ? payload.rows : []
+    skuList.value = (payload.rows || []).map(renderGroup)
     total.value = Number(payload.total || 0)
     loading.value = false
   }).catch(() => { loading.value = false })
@@ -218,7 +275,20 @@ function reset() {
 }
 function handleQuery() { queryParams.value.pageNum = 1; getList() }
 function resetQuery() { proxy.resetForm("queryRef"); handleQuery() }
-function handleSelectionChange(sel) { ids.value = sel.map(i => i.id); single.value = sel.length !== 1 }
+function handleTreeSelect(selection, row) {
+  const selected = item => selection.some(x => x.nodeKey === item.nodeKey)
+  if (row.isGroup) {
+    row.children.forEach(child => skuTable.value.toggleRowSelection(child, selected(row)))
+  } else {
+    const parent = skuList.value.find(group => group.isGroup && group.children.some(child => child.nodeKey === row.nodeKey))
+    if (parent) skuTable.value.toggleRowSelection(parent, parent.children.every(selected))
+  }
+}
+function handleSelectionChange(sel) {
+  const unique = new Map()
+  sel.filter(row => !row.isGroup).forEach(row => unique.set(row.id, row))
+  selectedRows.value = [...unique.values()]; ids.value = [...unique.keys()]; single.value = ids.value.length !== 1
+}
 function handleAdd() { reset(); open.value = true; title.value = "添加SKU" }
 function toPurchaseOrder(row) {
   router.push({ path: '/noon-purchasing/order', query: { skuId: row.id } })

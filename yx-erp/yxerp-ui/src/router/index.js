@@ -95,6 +95,11 @@ export const constantRoutes = [
 // 动态路由，基于用户权限动态去加载
 export const dynamicRoutes = [
   {
+    path: '/noon-logistics/first-leg-detail', component: Layout, hidden: true,
+    permissions: ['noon:inventory:shipment:list'],
+    children: [{ path: ':id(\\d+)', component: () => import('@/views/noon/logistics/shipmentCost/detail'), name: 'FirstLegDetail', meta: { title: '头程运输单详情', activeMenu: '/noon-logistics/shipment-cost', noCache: true } }]
+  },
+  {
     path: '/system/user-auth',
     component: Layout,
     hidden: true,

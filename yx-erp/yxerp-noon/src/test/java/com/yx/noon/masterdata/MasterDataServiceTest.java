@@ -83,6 +83,30 @@ class MasterDataServiceTest
     }
 
     @Test
+    void spuGroupsMixWithSinglesAndPreserveSkuOrder()
+    {
+        login(1L);
+        long a=skuService.save(new SkuInput("GROUP-A",null,"A",null,null,null,null,null,null,null));
+        long b=skuService.save(new SkuInput("GROUP-B",null,"B",null,null,null,null,null,null,null));
+        long single=skuService.save(new SkuInput("SINGLE",null,"Single",null,null,null,null,null,null,null));
+        skuService.updateSort(List.of(new SkuService.SortEntry(a, 4), new SkuService.SortEntry(b, 6), new SkuService.SortEntry(single, 2)));
+        SpuGroupService groups = new SpuGroupService(skuService,jdbc,context.getBean(SiteAuthGuard.class),context.getBean(MasterDataAudit.class));
+        groups.assign(new SpuGroupService.Assign(List.of(a,b), "SHOES", "Shoes", false));
+        var rows=groups.groups(0,20,null,null,null,null).rows();
+        assertEquals(2,rows.size()); assertTrue(!rows.get(0).grouped()); assertEquals(single,rows.get(0).children().get(0).id());
+        assertEquals("SHOES",rows.get(1).code()); assertEquals(List.of(a,b),rows.get(1).children().stream().map(SkuRow::id).toList());
+        groups.sort(new SpuGroupService.SortRequest(List.of(new SpuGroupService.GroupSort("SHOES",1)), List.of(new SkuService.SortEntry(b,0))));
+        rows=groups.groups(0,20,"GROUP-B",null,null,null).rows();
+        assertEquals(1,rows.size()); assertEquals(2,rows.get(0).children().size()); assertEquals(b,rows.get(0).children().get(0).id());
+        assertThrows(IllegalArgumentException.class,()->groups.assign(new SpuGroupService.Assign(List.of(a),"OTHER","Other",false)));
+        assertEquals("SHOES",skuService.get(a).spuId());
+        groups.unassign(List.of(b));
+        assertNull(skuService.get(b).spuId());
+        assertEquals(0,skuService.get(b).sortOrder());
+        assertEquals(3,groups.groups(0,20,null,null,null,null).total());
+    }
+
+    @Test
     void skuSortIsStableAndRequiresAdmin()
     {
         login(1L);
@@ -764,6 +788,7 @@ class MasterDataServiceTest
      */
     private void createMasterDataTables()
     {
+        jdbc.execute("create table md_spu (spu_code varchar(64) primary key, name varchar(256) not null, sort_order int)");
         jdbc.execute("create table md_partner_account (id bigint auto_increment primary key, "
                 + "project_code varchar(64) not null, account_name varchar(128), env varchar(16) not null default 'SANDBOX', "
                 + "status varchar(16) not null default 'ACTIVE', constraint uk_project unique(project_code))");

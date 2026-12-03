@@ -117,6 +117,7 @@ public class SkuService
         guard.requireAdministrator();
         String skuCode = MasterDataRules.required("skuCode", in.skuCode(), 64);
         String spuId = MasterDataRules.optional("spuId", in.spuId(), 64);
+        ensureSpu(spuId, null);
         String nameEn = MasterDataRules.optional("nameEn", in.nameEn(), 512);
         String nameAr = MasterDataRules.optional("nameAr", in.nameAr(), 512);
         String categoryCode = MasterDataRules.optional("categoryCode", in.categoryCode(), 64);
@@ -166,6 +167,7 @@ public class SkuService
         SkuRow before = lockExisting(id);
         String skuCode = MasterDataRules.required("skuCode", in.skuCode(), 64);
         String spuId = MasterDataRules.optional("spuId", in.spuId(), 64);
+        ensureSpu(spuId, before.sortOrder());
         String nameEn = MasterDataRules.optional("nameEn", in.nameEn(), 512);
         String nameAr = MasterDataRules.optional("nameAr", in.nameAr(), 512);
         String categoryCode = MasterDataRules.optional("categoryCode", in.categoryCode(), 64);
@@ -227,6 +229,13 @@ public class SkuService
             jdbc.update("UPDATE md_sku SET sort_order=? WHERE id=?", entry.sortOrder(), entry.id());
             audit.record(ENTITY, entry.id(), "UPDATE", before, find(entry.id()));
         }
+    }
+
+    private void ensureSpu(String code, Integer sortOrder)
+    {
+        if (code == null) return;
+        Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM md_spu WHERE spu_code=?", Integer.class, code);
+        if (count == null || count == 0) jdbc.update("INSERT INTO md_spu(spu_code,name,sort_order) VALUES(?,?,?)", code, code, sortOrder);
     }
 
     private void requireSiteReader()

@@ -40,3 +40,9 @@ export function getNoonSkuSyncProgress() {
 export function updateSkuSort(entries) {
   return request({ url: BASE + '/sort', method: 'post', data: entries })
 }
+
+export function listSkuGroups(params) { return request({ url: BASE + '/groups', method: 'get', params }) }
+export function listSpuOptions() { return request({ url: BASE + '/spu-options', method: 'get' }) }
+export function assignSpu(data) { return request({ url: BASE + '/spu-assign', method: 'post', data }) }
+export function updateGroupSort(data) { return request({ url: BASE + '/groups-sort', method: 'post', data }) }
+export function unassignSpu(ids) { return request({ url: BASE + '/spu-unassign', method: 'post', data: ids }) }

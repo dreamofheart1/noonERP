@@ -25,7 +25,33 @@ import com.yx.noon.masterdata.SkuService;
 public class SkuController
 {
     private final SkuService service;
-    public SkuController(SkuService service) { this.service = service; }
+    private final com.yx.noon.masterdata.SpuGroupService groups;
+    public SkuController(SkuService service, com.yx.noon.masterdata.SpuGroupService groups) { this.service = service; this.groups = groups; }
+
+    @PreAuthorize("@ss.hasPermi('noon:masterdata:sku:list')")
+    @GetMapping("/groups")
+    public AjaxResult groups(@RequestParam(defaultValue="0") int offset, @RequestParam(defaultValue="20") int limit,
+                             @RequestParam(required=false) String keyword, @RequestParam(required=false) String nameEn, @RequestParam(required=false) String brand, @RequestParam(required=false) String status)
+    { return AjaxResult.success(groups.groups(offset, Math.min(Math.max(limit,1),200), keyword, nameEn, brand, status)); }
+
+    @PreAuthorize("@ss.hasPermi('noon:masterdata:sku:list')")
+    @GetMapping("/spu-options")
+    public AjaxResult spuOptions() { return AjaxResult.success(groups.options()); }
+
+    @PreAuthorize("@ss.hasPermi('noon:masterdata:sku:save')")
+    @PostMapping("/spu-assign")
+    public AjaxResult assign(@RequestBody com.yx.noon.masterdata.SpuGroupService.Assign input)
+    { groups.assign(input); return AjaxResult.success(); }
+
+    @PreAuthorize("@ss.hasPermi('noon:masterdata:sku:save')")
+    @PostMapping("/spu-unassign")
+    public AjaxResult unassign(@RequestBody java.util.List<Long> ids)
+    { groups.unassign(ids); return AjaxResult.success(); }
+
+    @PreAuthorize("@ss.hasPermi('noon:masterdata:sku:save')")
+    @PostMapping("/groups-sort")
+    public AjaxResult groupSort(@RequestBody com.yx.noon.masterdata.SpuGroupService.SortRequest input)
+    { groups.sort(input); return AjaxResult.success(); }
 
     @PreAuthorize("@ss.hasPermi('noon:masterdata:sku:list')")
     @GetMapping("/list")

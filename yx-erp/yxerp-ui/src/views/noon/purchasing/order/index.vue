@@ -44,7 +44,8 @@
     <el-row :gutter="10" class="mb8">
       <el-col :span="1.5"><el-button type="primary" plain icon="Plus" @click="handleAdd" v-hasPermi="['noon:purchasing:order:add']">新增</el-button></el-col>
       <el-col :span="1.5"><el-button type="success" plain icon="Edit" :disabled="single" @click="handleUpdate" v-hasPermi="['noon:purchasing:order:edit']">修改</el-button></el-col>
-      <el-col :span="1.5"><el-button type="warning" plain icon="Truck" @click="goShipmentCost">头程费用</el-button></el-col>
+      <el-col :span="1.5"><el-button type="warning" plain icon="Truck" :disabled="ids.length === 0" @click="goFirstLeg" v-hasPermi="['noon:inventory:shipment:create']">所选新建头程</el-button></el-col>
+      <el-col :span="1.5"><el-button plain @click="goShipmentCost">头程运输单</el-button></el-col>
       <right-toolbar v-model:showSearch="showSearch" @queryTable="getList" />
     </el-row>
     <el-table v-loading="loading" :data="orderList" @selection-change="handleSelectionChange" border>
@@ -265,7 +266,7 @@
 import { useSiteScope } from "@/composables/useSiteScope"
 import { deleteDraftOrder, listOrder, getOrder, addOrder, updateOrder, confirmOrder, closeOrder } from "@/api/noon/purchasing/order"
 import { listSupplier } from "@/api/noon/purchasing/supplier"
-import { listSku } from "@/api/noon/masterdata/sku"
+import { listSku, getSku } from "@/api/noon/masterdata/sku"
 import { getEffectiveQuotation } from "@/api/noon/purchasing/quotation"
 import { useRoute, useRouter } from "vue-router"
 import { receiveGoods, getReceiptResult } from "@/api/noon/purchasing/receipt"
@@ -275,6 +276,7 @@ const open = ref(false)
 const loading = ref(true)
 const showSearch = ref(true)
 const ids = ref([])
+const selectedOrders = ref([])
 const single = ref(true)
 const total = ref(0)
 const title = ref("")
@@ -367,23 +369,26 @@ function checkItems(rule, value, callback) {
     callback()
   }
 }
-const { siteFilter, siteLabel, siteOptions } = useSiteScope(() => {
+const { siteStore, siteFilter, siteLabel, siteOptions } = useSiteScope(() => {
   queryParams.value.siteCode = siteFilter.value || null
   queryParams.value.pageNum = 1
   getList()
 })
 queryParams.value.siteCode = siteFilter.value || null
+let orderListSequence = 0
 function getList() {
+  const sequence = ++orderListSequence
   loading.value = true
   const { pageNum, ...rest } = queryParams.value
   const params = { ...rest, offset: (pageNum - 1) * queryParams.value.limit }
   params.siteCode = siteFilter.value || undefined
   listOrder(params).then(res => {
+    if (sequence !== orderListSequence) return
     const payload = res.data || {}
     orderList.value = Array.isArray(payload.rows) ? payload.rows : []
     total.value = Number(payload.total || 0)
     loading.value = false
-  }).catch(() => { loading.value = false })
+  }).catch(() => { if (sequence === orderListSequence) loading.value = false })
 }
 function cancel() { open.value = false; reset() }
 function reset() {
@@ -503,7 +508,14 @@ function fillPrice(index) {
 }
 function handleQuery() { queryParams.value.pageNum = 1; getList() }
 function resetQuery() { proxy.resetForm("queryRef"); handleQuery() }
-function handleSelectionChange(sel) { ids.value = sel.map(i => i.id); single.value = sel.length !== 1 }
+function handleSelectionChange(sel) { selectedOrders.value = sel; ids.value = sel.map(i => i.id); single.value = sel.length !== 1 }
+function goFirstLeg() {
+  const orders = selectedOrders.value
+  if (!orders.length) return
+  if (new Set(orders.map(o => o.siteCode)).size !== 1) { proxy.$modal.msgWarning("一个头程只能包含同一站点的采购单"); return }
+  if (orders.some(o => !["CONFIRMED", "PARTIAL_RECEIVED", "RECEIVED", "CLOSED"].includes(o.status))) { proxy.$modal.msgWarning("请先确认采购单，草稿不能加入头程"); return }
+  router.push({ path: "/noon-logistics/shipment-cost", query: { firstLegPoIds: orders.map(o => o.id).join(","), firstLegSite: orders[0].siteCode } })
+}
 function handleAdd() { reset(); open.value = true; title.value = "添加采购单" }
 function handleUpdate(row) {
   const selected = row || orderList.value.find(i => i.id === ids.value[0])
@@ -639,17 +651,42 @@ function submitReceive() {
   })
   // 提交失败/响应未知时保留 pending，重开弹窗会先查询再决定是否复用
 }
-function initFromRoute() {
-  const raw = route.query && route.query.skuId
-  const skuId = raw ? Number(raw) : null
-  if (!skuId) return
-  handleAdd()
-  const sku = skuCatalog.value.find(s => s.id === skuId)
-  if (sku) applySkuToItem(0, sku)
-  else loadSkuCatalog().then(() => applySkuToItem(0, skuCatalog.value.find(s => s.id === skuId)))
+let loadingRouteSkus = false
+async function initFromRoute() {
+  if (route.path !== '/noon-purchasing/order' || loadingRouteSkus) return
+  const raw = route.query?.skuIds || route.query?.skuId
+  if (!raw) return
+  const values = [...new Set(String(raw).split(',').map(Number))]
+  if (values.length > 100 || values.some(x => !Number.isSafeInteger(x) || x <= 0)) {
+    proxy.$modal.msgWarning('所选商品编号无效或超过 100 个'); return
+  }
+  loadingRouteSkus = true
+  try {
+    const rows = await Promise.all(values.map(id => getSku(id).then(r => r.data)))
+    if (rows.some(x => !x || x.status !== 'ACTIVE')) { proxy.$modal.msgWarning('所选商品不存在或已停用，请重新选择'); return }
+    handleAdd()
+    rows.forEach((sku, index) => { if (index) form.value.items.push(newItem()); applySkuToItem(index, sku) })
+    const existing = new Set(skuCatalog.value.map(x => x.id))
+    skuCatalog.value.push(...rows.filter(x => !existing.has(x.id)))
+    const query = { ...route.query }; delete query.skuIds; delete query.skuId
+    router.replace({ path: route.path, query })
+  } catch { proxy.$modal.msgWarning('加载所选商品失败，请重新选择') }
+  finally { loadingRouteSkus = false }
 }
+watch(() => [route.path, route.query.skuIds, route.query.skuId], initFromRoute)
+function findOrderFromRoute() {
+  if (route.path !== '/noon-purchasing/order' || !route.query.findOrder) return
+  if (route.query.siteCode) siteStore.setSite(String(route.query.siteCode))
+  queryParams.value.orderNo = String(route.query.findOrder)
+  queryParams.value.pageNum = 1
+  getList()
+  const query = { ...route.query }; delete query.findOrder; delete query.siteCode
+  router.replace({ path: route.path, query })
+}
+watch(() => [route.path, route.query.findOrder], findOrderFromRoute)
 loadSkuCatalog()
 loadSupplierCatalog()
 onMounted(initFromRoute)
+onMounted(findOrderFromRoute)
 getList()
 </script>
