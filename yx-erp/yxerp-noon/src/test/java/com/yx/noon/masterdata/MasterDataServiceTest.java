@@ -83,6 +83,20 @@ class MasterDataServiceTest
     }
 
     @Test
+    void skuSortIsStableAndRequiresAdmin()
+    {
+        login(1L);
+        long first = skuService.save(new SkuInput("SORT-A", null, null, null, null, null, null, null, null, null));
+        long second = skuService.save(new SkuInput("SORT-B", null, null, null, null, null, null, null, null, null));
+        skuService.updateSort(java.util.List.of(new SkuService.SortEntry(second, 1)));
+        assertEquals("UPDATE", jdbc.queryForObject("select action from noon_m2_audit_log where entity_type='SKU' and entity_id=? order by id desc limit 1", String.class, second));
+        assertEquals(second, skuService.list(null, 0, 10).get(0).id());
+        assertEquals(first, skuService.list(null, 0, 10).get(1).id());
+        login(2L);
+        assertThrows(AccessDeniedException.class, () -> skuService.updateSort(java.util.List.of(new SkuService.SortEntry(first, 0))));
+    }
+
+    @Test
     void storeCanBeCreatedAndEditedBeforeNoonAuthorization()
     {
         login(1L);
@@ -772,6 +786,7 @@ class MasterDataServiceTest
         jdbc.execute("create table md_sku (id bigint auto_increment primary key, sku_code varchar(64) not null, "
                 + "spu_id varchar(64), name_en varchar(512), name_ar varchar(512), category_code varchar(64), "
                 + "hs_code varchar(32), origin_country varchar(32), brand varchar(128), image_url varchar(512), spec_json varchar(4000), "
+                + "sort_order int, "
                 + "status varchar(16) not null default 'ACTIVE', created_at timestamp(3) not null default current_timestamp(3), "
                 + "updated_at timestamp(3) not null default current_timestamp(3), constraint uk_sku_code unique(sku_code))");
         jdbc.execute("create table md_partner_sku (id bigint auto_increment primary key, partner_sku varchar(128) not null, "

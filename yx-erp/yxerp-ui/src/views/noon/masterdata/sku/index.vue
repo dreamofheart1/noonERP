@@ -29,6 +29,7 @@
       <el-col :span="1.5"><el-button type="warning" plain icon="Close" :disabled="single" @click="handleDisable" v-hasPermi="['noon:masterdata:sku:status']">停用</el-button></el-col>
       <el-col :span="1.5"><el-button type="primary" plain icon="Check" :disabled="single" @click="handleEnable" v-hasPermi="['noon:masterdata:sku:status']">启用</el-button></el-col>
       <el-col :span="1.5"><NoonSyncButton @completed="getList" v-hasPermi="['noon:masterdata:sku:save']" /></el-col>
+      <el-col :span="1.5"><el-button plain icon="Sort" @click="openSort" v-hasPermi="['noon:masterdata:sku:save']">排序设置</el-button></el-col>
       <right-toolbar v-model:showSearch="showSearch" @queryTable="getList" />
     </el-row>
     <el-table v-loading="loading" :data="skuList" @selection-change="handleSelectionChange" border>
@@ -63,6 +64,28 @@
       </el-table-column>
     </el-table>
     <pagination v-show="total > 0" :total="total" v-model:page="queryParams.pageNum" v-model:limit="queryParams.limit" @update:limit="queryParams.pageNum = 1" @pagination="getList" />
+    <el-dialog v-model="sortOpen" title="SKU 排序设置" width="min(1100px, 94vw)" append-to-body :close-on-click-modal="false" :before-close="closeSort">
+      <div style="margin-bottom:12px;color:#606266">序号越小越靠前；留空的商品按原顺序排列。可跨页调整，最后一起保存。</div>
+      <el-input v-model="sortSearch" placeholder="搜索 SKU 编码" clearable style="width:240px;margin-bottom:12px" @keyup.enter="searchSort" @clear="searchSort" />
+      <el-button icon="Search" @click="searchSort">搜索</el-button>
+      <el-table :data="sortRows" v-loading="sortLoading" height="min(65vh, 650px)" border>
+        <el-table-column label="商品图" width="85" align="center">
+          <template #default="scope">
+            <el-image v-if="scope.row.imageUrl" :src="scope.row.imageUrl" :preview-src-list="[scope.row.imageUrl]" fit="cover" style="width:56px;height:56px;border-radius:4px">
+              <template #error><div class="image-empty">暂无图片</div></template>
+            </el-image>
+            <div v-else class="image-empty">暂无图片</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="SKU编码" prop="skuCode" min-width="160" show-overflow-tooltip />
+        <el-table-column label="商品名称" prop="nameEn" min-width="200" show-overflow-tooltip />
+        <el-table-column label="排序序号" width="175" align="center"><template #default="scope">
+          <el-input-number v-model="scope.row.sortOrder" :min="0" :max="999999" :precision="0" controls-position="right" style="width:135px" @change="markSort(scope.row)" />
+        </template></el-table-column>
+      </el-table>
+      <pagination v-show="sortTotal > 0" :total="sortTotal" v-model:page="sortPage" v-model:limit="sortLimit" @pagination="loadSort" />
+      <template #footer><el-button @click="closeSort">关闭</el-button><el-button type="primary" :loading="sortSaving" @click="saveSort">保存排序</el-button></template>
+    </el-dialog>
     <el-dialog :title="title" v-model="open" width="600px" append-to-body>
       <el-form ref="skuRef" :model="form" :rules="rules" label-width="110px">
       <el-form-item label="SKU编码" prop="skuCode">
@@ -111,10 +134,39 @@
 
 <script setup name="Sku">
 import NoonSyncButton from "../components/NoonSyncButton.vue"
-import { listSku, getSku, addSku, updateSku, changeSkuStatus } from "@/api/noon/masterdata/sku"
+import { listSku, getSku, addSku, updateSku, changeSkuStatus, updateSkuSort } from "@/api/noon/masterdata/sku"
 import { useRouter } from "vue-router"
 const { proxy } = getCurrentInstance()
 const router = useRouter()
+const sortOpen = ref(false), sortLoading = ref(false), sortSaving = ref(false)
+const sortRows = ref([]), sortTotal = ref(0), sortPage = ref(1), sortLimit = ref(20), sortSearch = ref('')
+const sortEdits = reactive({})
+function clearSortEdits() { Object.keys(sortEdits).forEach(k => delete sortEdits[k]) }
+function openSort() { clearSortEdits(); sortPage.value = 1; sortSearch.value = ''; sortOpen.value = true; loadSort() }
+function closeSort(done) {
+  if (sortSaving.value) return
+  const close = () => { clearSortEdits(); sortOpen.value = false; if (typeof done === 'function') done() }
+  if (Object.keys(sortEdits).length) proxy.$modal.confirm('还有未保存的排序，确定关闭吗？').then(close).catch(() => {})
+  else close()
+}
+function markSort(row) { sortEdits[row.id] = { id: row.id, sortOrder: row.sortOrder ?? null } }
+async function loadSort() {
+  sortLoading.value = true
+  try {
+    const res = await listSku({ offset: (sortPage.value - 1) * sortLimit.value, limit: sortLimit.value, skuCode: sortSearch.value || undefined })
+    const data = res.data || {}; sortTotal.value = Number(data.total || 0)
+    sortRows.value = (data.rows || []).map(row => ({ ...row, sortOrder: sortEdits[row.id]?.sortOrder ?? (row.id in sortEdits ? null : row.sortOrder) }))
+  } finally { sortLoading.value = false }
+}
+function searchSort() { sortPage.value = 1; loadSort() }
+async function saveSort() {
+  const edits = Object.values(sortEdits)
+  if (!edits.length) { sortOpen.value = false; return }
+  if (edits.length > 200) { proxy.$modal.msgWarning('一次最多保存 200 条，请分批保存'); return }
+  sortSaving.value = true
+  try { await updateSkuSort(edits); clearSortEdits(); sortOpen.value = false; queryParams.value.pageNum = 1; getList(); proxy.$modal.msgSuccess('排序已保存') }
+  finally { sortSaving.value = false }
+}
 const skuList = ref([])
 const open = ref(false)
 const loading = ref(true)

@@ -36,3 +36,7 @@ export function syncNoonSku(siteCode = 'AE') {
 export function getNoonSkuSyncProgress() {
   return request({ url: '/noon/sync/sku/progress', method: 'get', timeout: 10000 })
 }
+
+export function updateSkuSort(entries) {
+  return request({ url: BASE + '/sort', method: 'post', data: entries })
+}

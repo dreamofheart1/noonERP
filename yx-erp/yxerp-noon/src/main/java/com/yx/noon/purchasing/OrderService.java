@@ -37,7 +37,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class OrderService
 {
     private static final String COLUMNS = "id,order_no,supplier_id,site_code,currency,total_amount,status,"
-            + "source,source_ref_no,operator_id";
+            + "source,source_ref_no,operator_id,paid_amount";
     private static final String ITEM_COLUMNS = "id,pur_order_id,sku_id,qty_ordered,qty_received,"
             + "unit_price,currency,fx_rate";
     static final String ENTITY = PurchasingAudit.ENTITY_ORDER;
@@ -57,7 +57,8 @@ public class OrderService
             rs.getString("source"),
             rs.getString("source_ref_no"),
             rs.getObject("operator_id", Long.class),
-            List.of());
+            List.of(),
+            rs.getBigDecimal("paid_amount"));
 
     private static final RowMapper<OrderItemRow> ITEM_MAPPER = (rs, i) -> new OrderItemRow(
             rs.getLong("id"),
@@ -104,7 +105,7 @@ public class OrderService
         List<String> sites = PurchasingRules.intersectSites(gate, query.siteCode());
         if (sites != null && sites.isEmpty()) return PageResult.empty();
 
-        StringBuilder where = new StringBuilder(" WHERE 1=1");
+        StringBuilder where = new StringBuilder(" WHERE status <> 'CANCELLED'");
         List<Object> args = new ArrayList<>();
         if (sites != null)
         {
@@ -140,7 +141,7 @@ public class OrderService
         pageArgs.add(size);
         pageArgs.add(offset);
         List<OrderRow> heads = jdbc.query("SELECT " + COLUMNS + " FROM pur_order" + where
-                + " ORDER BY id LIMIT ? OFFSET ?", MAPPER, pageArgs.toArray());
+                + " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?", MAPPER, pageArgs.toArray());
         return new PageResult<>(withItems(heads), total);
     }
 
@@ -170,6 +171,7 @@ public class OrderService
         String sourceRefNo = PurchasingRules.optional("sourceRefNo", in.sourceRefNo(), 64);
         List<ItemValues> items = validateItems(in.items(), currency);
         BigDecimal total = total(items);
+        BigDecimal paid = paidAmount(in.paidAmount());
         long id = 0L;
         for (int attempt = 0; attempt < ORDER_NO_ATTEMPTS; attempt++)
         {
@@ -181,7 +183,7 @@ public class OrderService
                 {
                     PreparedStatement ps = con.prepareStatement(
                             "INSERT INTO pur_order(order_no,supplier_id,site_code,currency,total_amount,status,"
-                                    + "source,source_ref_no,operator_id) VALUES(?,?,?,?,?,'DRAFT',?,?,?)",
+                                    + "source,source_ref_no,operator_id,paid_amount) VALUES(?,?,?,?,?,'DRAFT',?,?,?,?)",
                             new String[]{"id"});
                     ps.setString(1, orderNo);
                     ps.setObject(2, in.supplierId());
@@ -191,6 +193,7 @@ public class OrderService
                     ps.setString(6, source);
                     ps.setString(7, sourceRefNo);
                     ps.setObject(8, operatorId);
+                    ps.setObject(9, paid);
                     return ps;
                 }, keys);
                 Number key = keys.getKey();
@@ -208,6 +211,26 @@ public class OrderService
         insertItems(id, items);
         audit.record(ENTITY, id, PurchasingAudit.ACTION_INSERT, null, load(id));
         return id;
+    }
+
+    /** 删除尚未流转的草稿：隐藏单据并保留审计及明细。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteDraft(long id)
+    {
+        guard.requireAdministrator();
+        OrderRow before = lockOrder(id);
+        guard.requireSite(before.siteCode());
+        if (!"DRAFT".equals(before.status()))
+            throw new IllegalArgumentException("只有草稿采购单可以删除");
+        Integer linked = jdbc.queryForObject("SELECT COUNT(*) FROM log_shipment_cost_po WHERE po_id=?", Integer.class, id);
+        if (linked != null && linked > 0)
+            throw new IllegalArgumentException("该采购单已关联头程费用，请先处理关联");
+        Integer received = jdbc.queryForObject("SELECT COUNT(*) FROM noon_m3_receipt WHERE order_id=?", Integer.class, id);
+        if (received != null && received > 0)
+            throw new IllegalArgumentException("该采购单已有收货记录，不能删除");
+        int updated = jdbc.update("UPDATE pur_order SET status='CANCELLED' WHERE id=? AND status='DRAFT'", id);
+        if (updated != 1) throw new IllegalArgumentException("采购单状态已变化，请刷新后重试");
+        audit.record(ENTITY, id, PurchasingAudit.ACTION_STATUS, before, load(id));
     }
 
     /**
@@ -239,9 +262,10 @@ public class OrderService
         List<ItemValues> items = validateItems(in.items(), currency);
         BigDecimal total = total(items);
 
-        jdbc.update("UPDATE pur_order SET supplier_id=?,currency=?,total_amount=?,source=?,source_ref_no=? "
+        BigDecimal paid = in.paidAmount() == null ? before.paidAmount() : paidAmount(in.paidAmount());
+        jdbc.update("UPDATE pur_order SET supplier_id=?,currency=?,total_amount=?,source=?,source_ref_no=?,paid_amount=? "
                 + "WHERE id=? AND status='DRAFT'",
-                in.supplierId(), currency, total, source, sourceRefNo, id);
+                in.supplierId(), currency, total, source, sourceRefNo, paid, id);
         jdbc.update("DELETE FROM pur_order_item WHERE pur_order_id=?", id);
         insertItems(id, items);
         audit.record(ENTITY, id, PurchasingAudit.ACTION_UPDATE, before, load(id));
@@ -302,7 +326,7 @@ public class OrderService
         {
             rows.add(new OrderRow(head.id(), head.orderNo(), head.supplierId(), head.siteCode(), head.currency(),
                     head.totalAmount(), head.status(), head.source(), head.sourceRefNo(), head.operatorId(),
-                    byOrder.getOrDefault(head.id(), List.of())));
+                    byOrder.getOrDefault(head.id(), List.of()), head.paidAmount()));
         }
         return rows;
     }
@@ -328,7 +352,7 @@ public class OrderService
                 + "WHERE pur_order_id=? ORDER BY id", ITEM_MAPPER, id);
         OrderRow head = rows.get(0);
         return new OrderRow(head.id(), head.orderNo(), head.supplierId(), head.siteCode(), head.currency(),
-                head.totalAmount(), head.status(), head.source(), head.sourceRefNo(), head.operatorId(), items);
+                head.totalAmount(), head.status(), head.source(), head.sourceRefNo(), head.operatorId(), items, head.paidAmount());
     }
 
     /**
@@ -345,7 +369,7 @@ public class OrderService
                 + "WHERE pur_order_id=? ORDER BY id FOR UPDATE", ITEM_MAPPER, id);
         OrderRow head = rows.get(0);
         return new OrderRow(head.id(), head.orderNo(), head.supplierId(), head.siteCode(), head.currency(),
-                head.totalAmount(), head.status(), head.source(), head.sourceRefNo(), head.operatorId(), items);
+                head.totalAmount(), head.status(), head.source(), head.sourceRefNo(), head.operatorId(), items, head.paidAmount());
     }
 
     /** 服务端单号：PO:<SITE>:<yyyyMMdd>:<UUID8>，与 uk_pur_no 一起保证唯一。 */
@@ -354,6 +378,14 @@ public class OrderService
         return ORDER_NO_PREFIX + siteCode + ":"
                 + LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE) + ":"
                 + UUID.randomUUID().toString().replace("-", "").substring(0, 8).toUpperCase(Locale.ROOT);
+    }
+
+    private static BigDecimal paidAmount(BigDecimal amount)
+    {
+        if (amount == null) return null;
+        if (amount.signum() < 0 || amount.scale() > 2 || amount.compareTo(new BigDecimal("9999999999999999.99")) > 0)
+            throw new IllegalArgumentException("实付金额须为不超过两位小数的非负金额");
+        return amount;
     }
 
     private List<ItemValues> validateItems(List<OrderItemInput> items, String currency)

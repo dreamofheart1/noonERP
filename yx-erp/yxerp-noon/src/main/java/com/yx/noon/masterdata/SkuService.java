@@ -23,7 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class SkuService
 {
     private static final String COLUMNS = "id,sku_code,spu_id,name_en,name_ar,category_code,hs_code,"
-            + "origin_country,brand,image_url,spec_json,status";
+            + "origin_country,brand,image_url,spec_json,status,sort_order";
     static final String ENTITY = "SKU";
 
     private static final RowMapper<SkuRow> MAPPER = (rs, i) -> new SkuRow(
@@ -38,7 +38,8 @@ public class SkuService
             rs.getString("brand"),
             rs.getString("image_url"),
             rs.getString("spec_json"),
-            rs.getString("status"));
+            rs.getString("status"),
+            rs.getObject("sort_order", Integer.class));
 
     private final JdbcTemplate jdbc;
     private final SiteAuthGuard guard;
@@ -100,7 +101,7 @@ public class SkuService
         pageArgs.add(size);
         pageArgs.add(offset);
         List<SkuRow> rows = jdbc.query("SELECT " + COLUMNS + " FROM md_sku" + where
-                + " ORDER BY id LIMIT ? OFFSET ?", MAPPER, pageArgs.toArray());
+                + " ORDER BY CASE WHEN sort_order IS NULL THEN 1 ELSE 0 END, sort_order, id LIMIT ? OFFSET ?", MAPPER, pageArgs.toArray());
         return new PageResult<>(rows, total);
     }
 
@@ -200,6 +201,32 @@ public class SkuService
                 normalized, id, before.skuCode());
         if (updated == 0) throw new IllegalArgumentException("SKU 不存在: id=" + id);
         audit.record(ENTITY, id, "STATUS", before, find(id));
+    }
+
+    public record SortEntry(Long id, Integer sortOrder) {}
+
+    /** 排序是全局商品主数据；只更新明确提交的记录，不影响商品内容。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void updateSort(List<SortEntry> entries)
+    {
+        guard.requireAdministrator();
+        if (entries == null || entries.isEmpty() || entries.size() > 200)
+            throw new IllegalArgumentException("请选择 1 到 200 条商品设置排序");
+        java.util.Set<Long> ids = new java.util.HashSet<>();
+        for (SortEntry entry : entries)
+        {
+            if (entry == null || entry.id() == null || entry.id() <= 0 || !ids.add(entry.id()))
+                throw new IllegalArgumentException("商品编号无效或重复");
+            if (entry.sortOrder() != null && (entry.sortOrder() < 0 || entry.sortOrder() > 999999))
+                throw new IllegalArgumentException("排序序号须在 0 到 999999 之间");
+        }
+        for (SortEntry entry : entries)
+        {
+            SkuRow before = lockExisting(entry.id());
+            if (java.util.Objects.equals(before.sortOrder(), entry.sortOrder())) continue;
+            jdbc.update("UPDATE md_sku SET sort_order=? WHERE id=?", entry.sortOrder(), entry.id());
+            audit.record(ENTITY, entry.id(), "UPDATE", before, find(entry.id()));
+        }
     }
 
     private void requireSiteReader()

@@ -62,6 +62,14 @@ public class SkuController
         return AjaxResult.success();
     }
 
+    @PreAuthorize("@ss.hasPermi('noon:masterdata:sku:save')")
+    @PostMapping("/sort")
+    public AjaxResult updateSort(@RequestBody java.util.List<SkuService.SortEntry> entries)
+    {
+        service.updateSort(entries);
+        return AjaxResult.success();
+    }
+
     @ExceptionHandler(IllegalArgumentException.class)
     public AjaxResult invalidInput(IllegalArgumentException e) { return AjaxResult.error(400, e.getMessage()); }
 

@@ -9,8 +9,14 @@ import java.util.List;
  */
 public record OrderRow(long id, String orderNo, Long supplierId, String siteCode, String currency,
                        BigDecimal totalAmount, String status, String source, String sourceRefNo,
-                       Long operatorId, List<OrderItemRow> items)
+                       Long operatorId, List<OrderItemRow> items, BigDecimal paidAmount)
 {
+    public OrderRow(long id, String orderNo, Long supplierId, String siteCode, String currency,
+                    BigDecimal totalAmount, String status, String source, String sourceRefNo,
+                    Long operatorId, List<OrderItemRow> items)
+    {
+        this(id, orderNo, supplierId, siteCode, currency, totalAmount, status, source, sourceRefNo, operatorId, items, null);
+    }
     public OrderRow
     {
         items = items == null ? List.of() : List.copyOf(items);

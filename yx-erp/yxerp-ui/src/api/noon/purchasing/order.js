@@ -31,3 +31,8 @@ export function confirmOrder(id) {
 export function closeOrder(id) {
   return request({ url: BASE + '/' + id + '/close', method: 'post' })
 }
+
+// 删除未关联业务的草稿采购单（保留审计记录）
+export function deleteDraftOrder(id) {
+  return request({ url: BASE + '/' + id + '/delete', method: 'post' })
+}

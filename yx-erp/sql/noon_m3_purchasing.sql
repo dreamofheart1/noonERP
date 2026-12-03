@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS pur_order (
   site_code       VARCHAR(16)  NOT NULL,
   currency        CHAR(3)      NOT NULL DEFAULT 'CNY',
   total_amount    DECIMAL(18,4) DEFAULT 0,
+  paid_amount     DECIMAL(18,2) NULL COMMENT '采购单实际支付金额，订单币种',
   status          VARCHAR(24)  NOT NULL DEFAULT 'DRAFT' COMMENT 'DRAFT/CONFIRMED/PARTIAL_RECEIVED/RECEIVED/CLOSED（Q11 无审批流）',
   source          VARCHAR(24)  DEFAULT 'MANUAL' COMMENT 'MANUAL / REPLENISH_SUGGESTION / AI_SUGGESTION',
   source_ref_no   VARCHAR(64)  COMMENT '来源建议单号',

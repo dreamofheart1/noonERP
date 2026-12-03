@@ -78,6 +78,7 @@ CREATE TABLE IF NOT EXISTS md_sku (
   brand           VARCHAR(128),
   image_url       VARCHAR(512) COMMENT 'Noon 商品首图，由官方 Content API 回读',
   spec_json       JSON         COMMENT '规格/尺寸/重量，FBN 计费档依据',
+  sort_order      INT NULL COMMENT '商品展示排序序号，越小越靠前',
   status          VARCHAR(16)  NOT NULL DEFAULT 'ACTIVE',
   created_at      DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   updated_at      DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),

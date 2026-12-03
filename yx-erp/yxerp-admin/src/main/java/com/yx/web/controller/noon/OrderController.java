@@ -54,6 +54,14 @@ public class OrderController
     @PostMapping("/{id}/update")
     public AjaxResult update(@PathVariable long id, @RequestBody OrderInput in) { return AjaxResult.success(service.update(id, in)); }
 
+    @PreAuthorize("@ss.hasPermi('noon:purchasing:order:edit')")
+    @PostMapping("/{id}/delete")
+    public AjaxResult delete(@PathVariable long id)
+    {
+        service.deleteDraft(id);
+        return AjaxResult.success();
+    }
+
     @PreAuthorize("@ss.hasPermi('noon:purchasing:order:confirm')")
     @PostMapping("/{id}/confirm")
     public AjaxResult confirm(@PathVariable long id)

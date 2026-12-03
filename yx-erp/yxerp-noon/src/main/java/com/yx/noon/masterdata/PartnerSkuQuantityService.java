@@ -16,7 +16,7 @@ import org.springframework.stereotype.Service;
  * 因此统一标注为「站点 + 系统 SKU 汇总」，禁止臆造分摊。</p>
  *
  * <p>阶段口径（各阶段互斥，不重复计同一批货）：
- * 采购中 = 已下单未收货（排除 DRAFT/CLOSED）；
+ * 采购中 = 已下单未收货（排除 DRAFT/CLOSED/CANCELLED）；
  * 头程在途 = ASN 已发运未官方收货（仅 SEALED，DRAFT 未发运、RECEIVED 已收完）；
  * FBN 仓可用 / 本地仓可用 = 四态台账按仓库 is_fbn 区分。</p>
  *
@@ -76,11 +76,11 @@ public class PartnerSkuQuantityService
         String sql = "SELECT o.id AS doc_id,o.order_no AS doc_no,"
                 + "(i.qty_ordered-i.qty_received) AS qty "
                 + "FROM pur_order_item i JOIN pur_order o ON o.id=i.pur_order_id "
-                + "WHERE i.sku_id=? AND o.site_code=? AND o.status NOT IN ('DRAFT','CLOSED') "
+                + "WHERE i.sku_id=? AND o.site_code=? AND o.status NOT IN ('DRAFT','CLOSED','CANCELLED') "
                 + "AND i.qty_ordered>i.qty_received ORDER BY o.id";
         List<Map<String, Object>> rows = jdbc.queryForList(sql, skuId, siteCode);
         return stage("PURCHASING", "采购中（已下单未收货）", rows,
-                "pur_order_item.qty_ordered − qty_received；排除 DRAFT/CLOSED");
+                "pur_order_item.qty_ordered − qty_received；排除 DRAFT/CLOSED/CANCELLED");
     }
 
     private StageQuantity inTransit(long skuId, String siteCode)

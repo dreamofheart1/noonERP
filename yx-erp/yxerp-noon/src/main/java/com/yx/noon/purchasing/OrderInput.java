@@ -8,6 +8,11 @@ import java.util.List;
  * supplierId 可空，非空时必须引用 ACTIVE 供应商；sourceRefNo 只记录上游建议单号。
  */
 public record OrderInput(String orderNo, Long supplierId, String siteCode, String currency,
-                         String source, String sourceRefNo, List<OrderItemInput> items)
+                         String source, String sourceRefNo, List<OrderItemInput> items, java.math.BigDecimal paidAmount)
 {
+    public OrderInput(String orderNo, Long supplierId, String siteCode, String currency,
+                      String source, String sourceRefNo, List<OrderItemInput> items)
+    {
+        this(orderNo, supplierId, siteCode, currency, source, sourceRefNo, items, null);
+    }
 }

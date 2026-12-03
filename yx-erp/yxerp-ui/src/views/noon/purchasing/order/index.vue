@@ -49,13 +49,13 @@
     </el-row>
     <el-table v-loading="loading" :data="orderList" @selection-change="handleSelectionChange" border>
       <el-table-column type="selection" width="55" align="center" />
-      <el-table-column label="ID" align="center" prop="id" width="80" />
       <el-table-column label="采购单号" align="center" prop="orderNo" show-overflow-tooltip />
       <el-table-column label="供应商" align="center" prop="supplierId" width="120">
         <template #default="scope">{{ supplierDisplay(scope.row.supplierId) }}</template>
       </el-table-column>
       <el-table-column label="站点" align="center" prop="siteCode" width="80" />
       <el-table-column label="币种" align="center" prop="currency" width="80" />
+      <el-table-column label="实付金额" align="center" width="120"><template #default="scope">{{ scope.row.paidAmount == null ? '未填写' : scope.row.paidAmount }}</template></el-table-column>
       <el-table-column label="采购成本(CNY)" align="center" prop="totalAmount" width="130" />
       <el-table-column label="状态" align="center" prop="status" width="110">
         <template #default="scope">
@@ -65,9 +65,10 @@
       <el-table-column label="来源" align="center" prop="source" width="130">
         <template #default="scope">{{ sourceLabel(scope.row.source) }}</template>
       </el-table-column>
-      <el-table-column label="操作" align="center" class-name="small-padding fixed-width" width="250">
+      <el-table-column label="操作" align="center" class-name="small-padding fixed-width" width="300">
         <template #default="scope">
           <el-button link type="primary" icon="Edit" @click="handleUpdate(scope.row)" v-if="scope.row.status === 'DRAFT'" v-hasPermi="['noon:purchasing:order:edit']">修改</el-button>
+          <el-button link type="danger" icon="Delete" @click="handleDelete(scope.row)" v-if="scope.row.status === 'DRAFT'" v-hasPermi="['noon:purchasing:order:edit']">删除</el-button>
           <el-button link type="success" icon="Check" @click="handleConfirm(scope.row)" v-if="scope.row.status === 'DRAFT'" v-hasPermi="['noon:purchasing:order:confirm']">确认</el-button>
           <el-button link type="warning" icon="Box" @click="handleReceive(scope.row)" v-if="scope.row.status === 'CONFIRMED' || scope.row.status === 'PARTIAL_RECEIVED'" v-hasPermi="['noon:purchasing:order:receive']">收货</el-button>
           <el-button link type="info" icon="Lock" @click="handleClose(scope.row)" v-if="scope.row.status === 'RECEIVED'" v-hasPermi="['noon:purchasing:order:close']">关单</el-button>
@@ -91,6 +92,14 @@
               <el-button v-if="form.supplierId" link type="danger" @click="clearSupplier">清空</el-button>
             </el-form-item>
           </el-col>
+        </el-row>
+        <el-row>
+          <el-col :span="12">
+            <el-form-item label="实付金额" prop="paidAmount">
+              <el-input-number v-model="form.paidAmount" :min="0" :max="999999999999" :precision="2" :step="0.01" controls-position="right" placeholder="选填，按订单币种" style="width:100%" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12" style="color:#909399;line-height:32px">实际支付的整单金额，可包含运费或优惠；未付款可留空。</el-col>
         </el-row>
         <el-row>
           <el-col :span="8">
@@ -254,7 +263,7 @@
 
 <script setup name="OrderPurchasing">
 import { useSiteScope } from "@/composables/useSiteScope"
-import { listOrder, getOrder, addOrder, updateOrder, confirmOrder, closeOrder } from "@/api/noon/purchasing/order"
+import { deleteDraftOrder, listOrder, getOrder, addOrder, updateOrder, confirmOrder, closeOrder } from "@/api/noon/purchasing/order"
 import { listSupplier } from "@/api/noon/purchasing/supplier"
 import { listSku } from "@/api/noon/masterdata/sku"
 import { getEffectiveQuotation } from "@/api/noon/purchasing/quotation"
@@ -389,6 +398,7 @@ function reset() {
     // 新增默认站点取当前站点；ALL 时留空，必须由用户选择（不伪造站点）
     siteCode: siteFilter.value || null,
     currency: 'CNY',
+    paidAmount: null,
     source: 'MANUAL',
     sourceRefNo: null,
     items: [newItem()],
@@ -514,6 +524,7 @@ function handleUpdate(row) {
       supplierName: o.supplierId ? (supplierCatalog.value.find(s => s.id === o.supplierId)?.supplierName || null) : null,
       siteCode: o.siteCode,
       currency: o.currency || 'CNY',
+      paidAmount: o.paidAmount != null ? Number(o.paidAmount) : null,
       source: o.source || 'MANUAL',
       sourceRefNo: o.sourceRefNo,
       items: Array.isArray(o.items) && o.items.length
@@ -540,6 +551,7 @@ function submitForm() {
       supplierId: form.value.supplierId || null,
       siteCode: form.value.siteCode,
       currency: form.value.currency,
+      paidAmount: form.value.paidAmount,
       source: form.value.source,
       sourceRefNo: form.value.sourceRefNo,
       items: form.value.items.map(it => ({
@@ -553,6 +565,11 @@ function submitForm() {
     const op = form.value.id != null ? updateOrder(form.value.id, payload) : addOrder(payload)
     op.then(() => { proxy.$modal.msgSuccess("操作成功"); open.value = false; getList() })
   })
+}
+function handleDelete(row) {
+  proxy.$modal.confirm(`确定删除草稿采购单 ${row.orderNo} 吗？`).then(() => deleteDraftOrder(row.id)).then(() => {
+    proxy.$modal.msgSuccess('采购单已删除'); getList()
+  }).catch(() => {})
 }
 function handleConfirm(row) {
   confirmOrder(row.id).then(() => { proxy.$modal.msgSuccess("已确认"); getList() })

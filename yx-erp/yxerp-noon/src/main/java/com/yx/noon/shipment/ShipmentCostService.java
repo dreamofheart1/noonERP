@@ -278,7 +278,7 @@ public class ShipmentCostService
     private void requireSameSitePos(List<Long> poIds, String siteCode)
     {
         String in = ShipmentCostRules.placeholders(poIds.size());
-        List<PoSite> found = jdbc.query("SELECT id,site_code FROM pur_order WHERE id IN (" + in + ")",
+        List<PoSite> found = jdbc.query("SELECT id,site_code FROM pur_order WHERE status <> 'CANCELLED' AND id IN (" + in + ") FOR UPDATE",
                 (rs, i) -> new PoSite(rs.getLong("id"), rs.getString("site_code")), poIds.toArray());
         java.util.Map<Long, String> siteById = new java.util.HashMap<>();
         for (PoSite p : found) siteById.put(p.id(), p.siteCode());

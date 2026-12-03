@@ -318,6 +318,41 @@ class PurchasingServiceTest
     // ------------------------------------------------------------ 采购单（4.3）
 
     @Test
+    void deleteOnlyUnlinkedDraftAndPreservesAudit()
+    {
+        login(1L);
+        long sku = newSku("SKU-DELETE", "ACTIVE");
+        var items = List.of(new OrderItemInput(sku, 1, new BigDecimal("10"), "CNY", BigDecimal.ONE));
+        long earlier = orderService.save(new OrderInput(null, null, "AE", "CNY", "MANUAL", null, items));
+        long draft = orderService.save(new OrderInput(null, null, "AE", "CNY", "MANUAL", null, items));
+        jdbc.update("update pur_order set created_at=TIMESTAMP '2020-01-01 00:00:00' where id=?", draft);
+        assertEquals(earlier, orderService.list(null, 0, 20, null).rows().get(0).id());
+        orderService.deleteDraft(draft);
+        assertTrue(orderService.list(null, 0, 20, null).rows().stream().noneMatch(o -> o.id() == draft));
+        assertEquals("CANCELLED", orderService.get(draft).status());
+        long linked = orderService.save(new OrderInput(null, null, "AE", "CNY", "MANUAL", null, items));
+        jdbc.update("insert into log_shipment_cost_po(cost_id,po_id) values(1,?)", linked);
+        assertThrows(IllegalArgumentException.class, () -> orderService.deleteDraft(linked));
+        long confirmed = orderService.save(new OrderInput(null, null, "AE", "CNY", "MANUAL", null, items));
+        orderService.confirm(confirmed);
+        assertThrows(IllegalArgumentException.class, () -> orderService.deleteDraft(confirmed));
+    }
+
+    @Test
+    void purchasePaidAmountIsStoredSeparatelyFromGoodsCost()
+    {
+        login(1L);
+        long sku = newSku("SKU-PAID", "ACTIVE");
+        var items = List.of(new OrderItemInput(sku, 6, new BigDecimal("10"), "CNY", BigDecimal.ONE));
+        long id = orderService.save(new OrderInput(null, null, "AE", "CNY", "MANUAL", null, items, new BigDecimal("63.00")));
+        assertEquals(0, new BigDecimal("60").compareTo(orderService.get(id).totalAmount()));
+        assertEquals(0, new BigDecimal("63").compareTo(orderService.get(id).paidAmount()));
+        orderService.update(id, new OrderInput(null, null, "AE", "CNY", "MANUAL", null, items, new BigDecimal("58.00")));
+        assertEquals(0, new BigDecimal("58").compareTo(orderService.get(id).paidAmount()));
+        assertThrows(IllegalArgumentException.class, () -> orderService.save(new OrderInput(null, null, "AE", "CNY", "MANUAL", null, items, new BigDecimal("-1"))));
+    }
+
+    @Test
     void orderCostCurrencyAndStateMachine()
     {
         login(1L);
@@ -1059,10 +1094,11 @@ class PurchasingServiceTest
                 + "constraint uk_sku_sup_eff unique(sku_id,supplier_id,effective_from))");
         jdbc.execute("create table pur_order (id bigint auto_increment primary key, order_no varchar(64) not null, "
                 + "supplier_id bigint, site_code varchar(16) not null, currency char(3) not null default 'CNY', "
-                + "total_amount decimal(18,4) default 0, status varchar(24) not null default 'DRAFT', "
+                + "total_amount decimal(18,4) default 0, paid_amount decimal(18,2), status varchar(24) not null default 'DRAFT', "
                 + "source varchar(24) default 'MANUAL', source_ref_no varchar(64), operator_id bigint, "
                 + "config_snapshot_batch_no varchar(64), created_at timestamp(3) not null default current_timestamp(3), "
                 + "updated_at timestamp(3) not null default current_timestamp(3), constraint uk_pur_no unique(order_no))");
+        jdbc.execute("create table log_shipment_cost_po (cost_id bigint, po_id bigint not null)");
         jdbc.execute("create table pur_order_item (id bigint auto_increment primary key, pur_order_id bigint not null, "
                 + "sku_id bigint not null, qty_ordered int not null, qty_received int not null default 0, "
                 + "unit_price decimal(18,4) not null, currency char(3) not null default 'CNY', "
