@@ -19,10 +19,16 @@ export function getAsnResult(requestId) {
 export function listAvailablePoItems(siteCode) {
   return request({ url: '/noon/inventory/asn/available-items', method: 'get', params: { siteCode } })
 }
+export function listFirstLegAvailableItems(firstLegId) {
+  return request({ url: '/noon/inventory/asn/first-leg-available-items', method: 'get', params: { firstLegId } })
+}
 
 // 新建 ASN
 export function createAsn(data) {
   return request({ url: '/noon/inventory/asn/create', method: 'post', data })
+}
+export function cancelAsn(asnId) {
+  return request({ url: '/noon/inventory/asn/cancel', method: 'post', params: { asnId } })
 }
 
 // 封单发运

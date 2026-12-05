@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -642,11 +643,13 @@ public class InboundService
      */
     private long directShippedQty(long purOrderItemId)
     {
-        List<Integer> shipped = jdbc.query("SELECT qty_shipped FROM log_asn_item "
-                        + "WHERE pur_order_item_id=? FOR UPDATE",
-                (rs, i) -> rs.getInt("qty_shipped"), purOrderItemId);
+        List<Map<String,Object>> shipped = jdbc.queryForList("SELECT asn_id,qty_shipped FROM log_asn_item "
+                        + "WHERE pur_order_item_id=? FOR UPDATE", purOrderItemId);
         long total = 0L;
-        for (Integer qty : shipped) total += qty == null ? 0 : qty;
+        for (Map<String,Object> row : shipped) {
+            String status=jdbc.queryForObject("SELECT status FROM log_asn WHERE id=? FOR UPDATE",String.class,row.get("asn_id"));
+            if (!"CANCELLED".equals(status)) total+=((Number)row.get("qty_shipped")).longValue();
+        }
         return total;
     }
 

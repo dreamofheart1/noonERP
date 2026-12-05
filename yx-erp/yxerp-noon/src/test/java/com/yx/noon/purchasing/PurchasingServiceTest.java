@@ -326,6 +326,8 @@ class PurchasingServiceTest
         long earlier = orderService.save(new OrderInput(null, null, "AE", "CNY", "MANUAL", null, items));
         long draft = orderService.save(new OrderInput(null, null, "AE", "CNY", "MANUAL", null, items));
         jdbc.update("update pur_order set created_at=TIMESTAMP '2020-01-01 00:00:00' where id=?", draft);
+        assertEquals("2020-01-01 00:00:00", orderService.get(draft).createdAt());
+        assertEquals("2020-01-01 00:00:00", orderService.list(null, 0, 20, null).rows().stream().filter(o -> o.id()==draft).findFirst().orElseThrow().createdAt());
         assertEquals(earlier, orderService.list(null, 0, 20, null).rows().get(0).id());
         orderService.deleteDraft(draft);
         assertTrue(orderService.list(null, 0, 20, null).rows().stream().noneMatch(o -> o.id() == draft));

@@ -7,7 +7,7 @@ package com.yx.noon.asn;
  */
 public record AsnItemRow(Long id, Long skuId, String partnerSku, String batchNo, Integer qtyShipped,
                          Integer qtyReceived, Integer diffQty, Long childBatchId, String childBatchNo,
-                         String childStatus, Integer childSplitSeq, Long purOrderItemId)
+                         String childStatus, Integer childSplitSeq, Long purOrderItemId, String skuCode, String imageUrl)
 {
     /** 兼容旧调用（无直发采购明细字段）的构造器，purOrderItemId 视为 null。 */
     public AsnItemRow(Long id, Long skuId, String partnerSku, String batchNo, Integer qtyShipped,
@@ -15,6 +15,6 @@ public record AsnItemRow(Long id, Long skuId, String partnerSku, String batchNo,
                       String childStatus, Integer childSplitSeq)
     {
         this(id, skuId, partnerSku, batchNo, qtyShipped, qtyReceived, diffQty, childBatchId,
-                childBatchNo, childStatus, childSplitSeq, null);
+                childBatchNo, childStatus, childSplitSeq, null, null, null);
     }
 }

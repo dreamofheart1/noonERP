@@ -50,7 +50,8 @@
     </el-row>
     <el-table v-loading="loading" :data="orderList" @selection-change="handleSelectionChange" border>
       <el-table-column type="selection" width="55" align="center" />
-      <el-table-column label="采购单号" align="center" prop="orderNo" show-overflow-tooltip />
+      <el-table-column label="采购单号" align="center" prop="orderNo" min-width="280" show-overflow-tooltip />
+      <el-table-column label="创建时间" align="center" width="170"><template #default="scope">{{ scope.row.createdAt ? scope.row.createdAt.replace('T', ' ').slice(0, 19) : '—' }}</template></el-table-column>
       <el-table-column label="供应商" align="center" prop="supplierId" width="120">
         <template #default="scope">{{ supplierDisplay(scope.row.supplierId) }}</template>
       </el-table-column>

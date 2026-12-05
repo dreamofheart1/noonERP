@@ -172,6 +172,46 @@ public class NoonSellerLabClient
     /** 上次 ASN 同步是否因 maxPages 截断。 */
     public boolean isLastAsnTruncated() { return lastAsnTruncated; }
 
+    /** 按平台 ASN 编号只读读取申报商品；分页不完整时拒绝作为完整明细。 */
+    public JsonNode readAsnDeclaredItems(String siteCode, String asnNr)
+    {
+        String site=requireSite(siteCode), nr=requireAsnNr(asnNr);
+        api.ensureLoggedIn();
+        String url="https://fbn-inbound.noon.partners/_vs/sc/sc-inbound-api-partner/v1/shipment/"+nr+"/items";
+        com.fasterxml.jackson.databind.node.ArrayNode items=json.createArrayNode();
+        java.util.Set<String> seen=new java.util.HashSet<>();
+        String token=null;
+        for (int page=0;page<100;page++)
+        {
+            String query=token==null ? "" : "?next_token="+java.net.URLEncoder.encode(token,StandardCharsets.UTF_8);
+            JsonNode root=get(url+query,site), rows=root.path("items");
+            if (!rows.isArray()) throw new IllegalStateException("ASN 申报商品响应结构异常，未保存明细");
+            rows.forEach(items::add);
+            JsonNode next=root.path("next_token"); token=next.isMissingNode() || next.isNull() ? null : next.asText();
+            if (token==null || token.isBlank()) return items;
+            if (!seen.add(token)) throw new IllegalStateException("ASN 明细分页游标重复，未保存明细");
+        }
+        throw new IllegalStateException("ASN 明细超过分页上限，未保存不完整数据");
+    }
+
+    /** 仅已验证的入仓完成状态调用 GRN；其他状态不把未获取误认为零。 */
+    public JsonNode readAsnReceivedItems(String siteCode, String asnNr)
+    {
+        String site=requireSite(siteCode), nr=requireAsnNr(asnNr);
+        api.ensureLoggedIn();
+        JsonNode root=get("https://fbn-inbound.noon.partners/_vs/sc/sc-inbound-api-partner/grn/processed/lines/"+nr,site);
+        JsonNode data=root.path("data");
+        if (!data.isArray()) throw new IllegalStateException("ASN 实收明细响应结构异常，未保存明细");
+        if (!root.path("next_token").asText("").isBlank()) throw new IllegalStateException("ASN 实收明细存在未处理的分页，未保存不完整数据");
+        return data;
+    }
+
+    private String requireAsnNr(String value)
+    {
+        if (value==null || !value.matches("[A-Za-z0-9_-]{1,128}")) throw new IllegalArgumentException("平台 ASN 编号无效");
+        return value;
+    }
+
     JsonNode get(String url, String site)
     {
         HttpRequest request = HttpRequest.newBuilder(URI.create(url))

@@ -37,7 +37,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class OrderService
 {
     private static final String COLUMNS = "id,order_no,supplier_id,site_code,currency,total_amount,status,"
-            + "source,source_ref_no,operator_id,paid_amount";
+            + "source,source_ref_no,operator_id,paid_amount,created_at";
     private static final String ITEM_COLUMNS = "id,pur_order_id,sku_id,qty_ordered,qty_received,"
             + "unit_price,currency,fx_rate";
     static final String ENTITY = PurchasingAudit.ENTITY_ORDER;
@@ -58,7 +58,7 @@ public class OrderService
             rs.getString("source_ref_no"),
             rs.getObject("operator_id", Long.class),
             List.of(),
-            rs.getBigDecimal("paid_amount"));
+            rs.getBigDecimal("paid_amount"), rs.getTimestamp("created_at") == null ? null : rs.getTimestamp("created_at").toLocalDateTime().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
 
     private static final RowMapper<OrderItemRow> ITEM_MAPPER = (rs, i) -> new OrderItemRow(
             rs.getLong("id"),
@@ -326,7 +326,7 @@ public class OrderService
         {
             rows.add(new OrderRow(head.id(), head.orderNo(), head.supplierId(), head.siteCode(), head.currency(),
                     head.totalAmount(), head.status(), head.source(), head.sourceRefNo(), head.operatorId(),
-                    byOrder.getOrDefault(head.id(), List.of()), head.paidAmount()));
+                    byOrder.getOrDefault(head.id(), List.of()), head.paidAmount(), head.createdAt()));
         }
         return rows;
     }
@@ -352,7 +352,7 @@ public class OrderService
                 + "WHERE pur_order_id=? ORDER BY id", ITEM_MAPPER, id);
         OrderRow head = rows.get(0);
         return new OrderRow(head.id(), head.orderNo(), head.supplierId(), head.siteCode(), head.currency(),
-                head.totalAmount(), head.status(), head.source(), head.sourceRefNo(), head.operatorId(), items, head.paidAmount());
+                head.totalAmount(), head.status(), head.source(), head.sourceRefNo(), head.operatorId(), items, head.paidAmount(), head.createdAt());
     }
 
     /**
@@ -369,7 +369,7 @@ public class OrderService
                 + "WHERE pur_order_id=? ORDER BY id FOR UPDATE", ITEM_MAPPER, id);
         OrderRow head = rows.get(0);
         return new OrderRow(head.id(), head.orderNo(), head.supplierId(), head.siteCode(), head.currency(),
-                head.totalAmount(), head.status(), head.source(), head.sourceRefNo(), head.operatorId(), items, head.paidAmount());
+                head.totalAmount(), head.status(), head.source(), head.sourceRefNo(), head.operatorId(), items, head.paidAmount(), head.createdAt());
     }
 
     /** 服务端单号：PO:<SITE>:<yyyyMMdd>:<UUID8>，与 uk_pur_no 一起保证唯一。 */

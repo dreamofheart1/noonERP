@@ -37,6 +37,10 @@ public class AsnController
     @PostMapping("/create")
     public AjaxResult create(@RequestBody AsnCreateInput in) { return AjaxResult.success(service.create(in)); }
 
+    @PreAuthorize("@ss.hasPermi('noon:inventory:asn:create')")
+    @PostMapping("/cancel")
+    public AjaxResult cancel(@RequestParam Long asnId) { service.cancelDraft(asnId); return AjaxResult.success(); }
+
     /** 封单发运（DRAFT→SEALED，扣源仓+拆在途子批次）。 */
     @PreAuthorize("@ss.hasPermi('noon:inventory:asn:seal')")
     @PostMapping("/seal")
@@ -74,6 +78,14 @@ public class AsnController
     public AjaxResult availableItems(@RequestParam String siteCode)
     {
         return AjaxResult.success(service.availableItems(siteCode));
+    }
+
+    @PreAuthorize("@ss.hasPermi('noon:inventory:asn:create')")
+    @GetMapping("/first-leg-available-items")
+    public AjaxResult firstLegAvailableItems(@RequestParam Long firstLegId)
+    {
+        if (firstLegId==null) throw new IllegalArgumentException("请选择头程单");
+        return AjaxResult.success(service.availableItemsForFirstLeg(firstLegId));
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

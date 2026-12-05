@@ -11,6 +11,8 @@ package com.yx.noon.asn;
  * <p>只读展示用（无锁）：下单时仍由 {@code AsnService.create} 在 {@code pur_order_item} 行锁内按同一口径权威校验。
  */
 public record AsnAvailableItem(long purOrderItemId, long orderId, String orderNo, long skuId,
-                               long qtyReceived, long directShipped, long inboundQty, long avail)
+                               long qtyReceived, long directShipped, long inboundQty, long avail, String skuCode, String partnerSku, String imageUrl)
 {
+    public AsnAvailableItem(long purOrderItemId,long orderId,String orderNo,long skuId,long qtyReceived,long directShipped,long inboundQty,long avail)
+    { this(purOrderItemId,orderId,orderNo,skuId,qtyReceived,directShipped,inboundQty,avail,null,null,null); }
 }

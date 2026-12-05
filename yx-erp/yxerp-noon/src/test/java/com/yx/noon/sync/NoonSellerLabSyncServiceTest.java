@@ -187,6 +187,24 @@ class NoonSellerLabSyncServiceTest
     }
 
     @Test
+    void asnStatusFiltersAcrossPagesAndRespectsSites()
+    {
+        jdbc.execute("create table noon_asn_platform(id bigint primary key,site_code varchar(8),platform_asn_nr varchar(128),status varchar(128),dst_warehouse_code varchar(128),expected_qty int,qty_received int,qty_putaway int,platform_updated_at timestamp)");
+        jdbc.execute("create table noon_platform_asn_binding(platform_asn_id bigint,first_leg_id bigint,asn_id bigint)");
+        jdbc.execute("create table log_first_leg(id bigint,shipment_no varchar(64))");
+        jdbc.execute("create table log_asn(id bigint,asn_no varchar(64))");
+        jdbc.update("insert into noon_asn_platform(id,site_code,platform_asn_nr,status) values (1,'AE','A','ASN_STATUS_INBOUNDED'),(2,'AE','B','ASN_STATUS_CANCELED'),(3,'AE','C','ASN_STATUS_INBOUNDED'),(4,'SA','D','ASN_STATUS_EXPIRED')");
+        jdbc.update("update noon_asn_platform set platform_updated_at=TIMESTAMP '2026-01-01 00:00:00' where id=1");
+        jdbc.update("update noon_asn_platform set platform_updated_at=TIMESTAMP '2026-02-01 00:00:00' where id=3");
+        assertEquals(2,service.listAsnStatuses("AE").size());
+        assertEquals(2,service.listAsn("AE",0,1,"ASN_STATUS_INBOUNDED").total());
+        assertEquals("C",service.listAsn("AE",0,1,"ASN_STATUS_INBOUNDED").rows().get(0).platformAsnNr());
+        assertEquals("A",service.listAsn("AE",1,1,"ASN_STATUS_INBOUNDED").rows().get(0).platformAsnNr());
+        assertEquals(0,service.listAsn("AE",0,10,"ASN_STATUS_EXPIRED").total());
+        loginAs(2L); assertThrows(AccessDeniedException.class,()->service.listAsnStatuses("AE"));
+    }
+
+    @Test
     void salesUpsertUpdatesStatusAndKeepsSiteIsolation()
     {
         service.persistSales("AE", List.of(new SalesItemRow("AE", "AEI-1", "NM1", "Z1", "shipped",

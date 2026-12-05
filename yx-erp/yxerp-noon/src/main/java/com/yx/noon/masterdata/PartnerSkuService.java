@@ -71,35 +71,41 @@ public class PartnerSkuService
         List<String> sites = MasterDataRules.intersectSites(MasterDataRules.sites(siteCode, guard), query.siteCode());
         if (sites.isEmpty()) return PageResult.empty();
 
-        StringBuilder where = new StringBuilder(" WHERE site_code IN (")
+        StringBuilder where = new StringBuilder(" WHERE p.site_code IN (")
                 .append(MasterDataRules.placeholders(sites.size())).append(")");
         List<Object> args = new ArrayList<>(sites);
         String partnerSku = MasterDataRules.like(query.partnerSku());
         if (partnerSku != null)
         {
-            where.append(" AND LOWER(partner_sku) LIKE ?");
+            where.append(" AND LOWER(p.partner_sku) LIKE ?");
             args.add(partnerSku);
         }
         if (query.skuId() != null)
         {
             MasterDataRules.requiredId("skuId", query.skuId());
-            where.append(" AND sku_id=?");
+            where.append(" AND p.sku_id=?");
             args.add(query.skuId());
         }
         String status = MasterDataRules.statusFilter(query.status());
         if (status != null)
         {
-            where.append(" AND status=?");
+            where.append(" AND p.status=?");
             args.add(status);
         }
 
-        long total = jdbc.queryForObject("SELECT COUNT(*) FROM md_partner_sku" + where,
+        long total = jdbc.queryForObject("SELECT COUNT(*) FROM md_partner_sku p" + where,
                 Long.class, args.toArray());
         List<Object> pageArgs = new ArrayList<>(args);
         pageArgs.add(size);
         pageArgs.add(offset);
-        List<PartnerSkuRow> rows = jdbc.query("SELECT " + COLUMNS + " FROM md_partner_sku" + where
-                + " ORDER BY id LIMIT ? OFFSET ?", MAPPER, pageArgs.toArray());
+        String groupOrder="CASE WHEN s.spu_id IS NULL OR TRIM(s.spu_id)='' THEN s.sort_order ELSE g.sort_order END";
+        String groupTie="CASE WHEN s.spu_id IS NULL OR TRIM(s.spu_id)='' THEN s.id ELSE "
+                + "(SELECT MIN(x.id) FROM md_sku x WHERE UPPER(TRIM(x.spu_id))=UPPER(TRIM(s.spu_id))) END";
+        String columns=java.util.Arrays.stream(COLUMNS.split(",")).map(c->"p."+c).collect(java.util.stream.Collectors.joining(","));
+        List<PartnerSkuRow> rows = jdbc.query("SELECT " + columns + " FROM md_partner_sku p LEFT JOIN md_sku s ON s.id=p.sku_id "
+                + "LEFT JOIN md_spu g ON UPPER(TRIM(g.spu_code))=UPPER(TRIM(s.spu_id))" + where
+                + " ORDER BY CASE WHEN "+groupOrder+" IS NULL THEN 1 ELSE 0 END, "+groupOrder+", "+groupTie
+                + ", CASE WHEN s.sort_order IS NULL THEN 1 ELSE 0 END, s.sort_order, s.id, p.id LIMIT ? OFFSET ?", MAPPER, pageArgs.toArray());
         return new PageResult<>(rows, total);
     }
 

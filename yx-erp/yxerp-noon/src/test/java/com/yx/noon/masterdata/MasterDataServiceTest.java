@@ -242,6 +242,28 @@ class MasterDataServiceTest
     }
 
     @Test
+    void partnerSkuSortFollowsGroupedSkuOrderAcrossPages()
+    {
+        login(1L);
+        long store=newStore("SORT-STORE","Sort");
+        siteService.save(new SiteInput("AE",store,"UAE","AED",null,null,null));
+        long a=skuService.save(new SkuInput("SORT-G-A","G",null,null,null,null,null,null,null,null));
+        long b=skuService.save(new SkuInput("SORT-G-B","G",null,null,null,null,null,null,null,null));
+        long c=skuService.save(new SkuInput("SORT-SINGLE",null,null,null,null,null,null,null,null,null));
+        jdbc.update("update md_spu set sort_order=5 where spu_code='G'");
+        jdbc.update("update md_sku set sort_order=2 where id=?",a);
+        jdbc.update("update md_sku set sort_order=1 where id=?",b);
+        jdbc.update("update md_sku set sort_order=4 where id=?",c);
+        partnerSkuService.save(new PartnerSkuInput("M-A",a,"AE",null,null,null,null));
+        partnerSkuService.save(new PartnerSkuInput("M-B",b,"AE",null,null,null,null));
+        partnerSkuService.save(new PartnerSkuInput("M-C",c,"AE",null,null,null,null));
+        assertEquals(List.of("M-C","M-B"),partnerSkuService.list("AE",0,2,null).rows().stream().map(PartnerSkuRow::partnerSku).toList());
+        assertEquals("M-A",partnerSkuService.list("AE",2,2,null).rows().get(0).partnerSku());
+        jdbc.update("update md_spu set sort_order=3 where spu_code='G'");
+        assertEquals(List.of("M-B","M-A","M-C"),partnerSkuService.list("AE",0,10,null).rows().stream().map(PartnerSkuRow::partnerSku).toList());
+    }
+
+    @Test
     void uniquenessConflictsAreTranslated()
     {
         login(1L);

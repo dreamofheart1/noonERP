@@ -8,6 +8,7 @@ import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -104,6 +105,7 @@ public class AsnService
     private static final String STATUS_DRAFT = "DRAFT";
     private static final String STATUS_SEALED = "SEALED";
     private static final String STATUS_RECEIVED = "RECEIVED";
+    private static final String STATUS_CANCELLED = "CANCELLED";
 
     private static final String BATCH_OPEN = "OPEN";
     private static final String BATCH_CLOSED = "CLOSED";
@@ -129,6 +131,28 @@ public class AsnService
         this.audit = audit;
     }
 
+    /** 取消尚未发运的草稿，保留审计并释放采购额度。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void cancelDraft(long asnId)
+    {
+        AsnHead initial=loadAsnOrNull(asnId);
+        if (initial==null) throw new IllegalArgumentException("ASN 不存在");
+        guard.requireSite(initial.siteCode());
+        Long operator=guard.requireCurrentUserId();
+        List<Long> purchases=jdbc.queryForList("SELECT DISTINCT pur_order_item_id FROM log_asn_item WHERE asn_id=? AND pur_order_item_id IS NOT NULL ORDER BY pur_order_item_id",Long.class,asnId);
+        for (Long purchase:purchases) lockPurchaseItem(purchase);
+        AsnHead head=lockAsn(asnId);
+        if (STATUS_CANCELLED.equals(head.status())) return;
+        if (!STATUS_DRAFT.equals(head.status())) throw new IllegalArgumentException("只有未发运的草稿可以取消");
+        List<Long> platforms=jdbc.queryForList("SELECT platform_asn_id FROM noon_platform_asn_binding WHERE asn_id=? FOR UPDATE",Long.class,asnId);
+        jdbc.update("DELETE FROM noon_platform_asn_binding WHERE asn_id=?",asnId);
+        List<String> manualNumbers=jdbc.queryForList("SELECT platform_asn_nr FROM noon_asn_manual_number WHERE asn_id=? FOR UPDATE",String.class,asnId);
+        jdbc.update("DELETE FROM noon_asn_manual_number WHERE asn_id=?",asnId);
+        if (jdbc.update("UPDATE log_asn SET status=? WHERE id=? AND status=?",STATUS_CANCELLED,asnId,STATUS_DRAFT)!=1)
+            throw new IllegalStateException("ASN 状态已变更，请刷新后重试");
+        audit.record(AUDIT_BIZ_TYPE,String.valueOf(asnId),"CANCEL","asnNo="+head.asnNo()+",site="+head.siteCode()+",unboundPlatformIds="+platforms+",manualNumbers="+manualNumbers,operator);
+    }
+
     // ----------------------------------------------------------------- create
 
     /**
@@ -142,7 +166,6 @@ public class AsnService
     {
         if (in == null) throw new IllegalArgumentException("ASN 建单请求不能为空");
         String siteCode = AsnRules.siteCode("siteCode", in.siteCode());
-        String warehouseCode = AsnRules.warehouseCode(in.warehouseCode());
         String requestId = AsnRules.requireRequestId(in.requestId());
         // §3.1 空/空白 → LOCAL_BATCH（旧调用零改动）；非法值 400。
         String sourceMode = AsnRules.sourceMode(in.sourceMode());
@@ -151,11 +174,19 @@ public class AsnService
 
         // §4.1 授权先于一切：站点 requireSite；FBN 目标仓必须存在/ACTIVE/is_fbn（按 code+site 解析）。
         guard.requireSite(siteCode);
+        String warehouseCode = in.warehouseCode();
+        if (warehouseCode==null || warehouseCode.isBlank()) {
+            List<String> codes=jdbc.queryForList("SELECT warehouse_code FROM md_warehouse WHERE site_code=? AND status='ACTIVE' AND (is_fbn=1 OR warehouse_type='FBN')",String.class,siteCode);
+            if(codes.size()!=1) throw new IllegalArgumentException("请先在仓库管理确保该站点恰好有一个启用的 FBN 仓");
+            warehouseCode=codes.get(0);
+        }
+        warehouseCode=AsnRules.warehouseCode(warehouseCode);
         WarehouseRef fbn = requireFbnWarehouse(warehouseCode, siteCode);
 
         // M6 §3.2 采购直发分支：无本地源批次，成本/数量以采购收货为准。
         if (AsnRules.SOURCE_MODE_DIRECT_PURCHASE.equals(sourceMode))
-            return createDirect(in.lines(), siteCode, fbn, requestId, operatorId);
+            return createDirect(in.lines(), siteCode, fbn, requestId, operatorId, in.firstLegId(),in.platformAsnNr());
+        if (in.firstLegId()!=null) throw new IllegalArgumentException("本地仓批次不能绑定采购头程");
 
         // §4.2 行结构校验（排序去重、qty>0、SKU ACTIVE、批次存在/OPEN/站点/SKU/仓库 ACTIVE）。
         List<AsnCreateLine> lines = requireCreateLines(in.lines());
@@ -206,7 +237,7 @@ public class AsnService
      * {@code pur_order_item_id}。不动批次/台账/流水/消耗（成本在 seal 时以收货记录建父批次）。
      */
     private AsnResult createDirect(List<AsnCreateLine> rawLines, String siteCode, WarehouseRef fbn,
-                                   String requestId, Long operatorId)
+                                   String requestId, Long operatorId, Long firstLegId, String platformAsnNr)
     {
         List<AsnCreateLine> lines = requireDirectCreateLines(rawLines);
         // 按 purOrderItemId 升序落库并加锁，并发直发同一明细时串行化「已发量」判定，也避免行锁交叉死锁。
@@ -215,8 +246,25 @@ public class AsnService
 
         String fingerprint = AsnRules.createFingerprint(siteCode, fbn.warehouseCode(),
                 AsnRules.SOURCE_MODE_DIRECT_PURCHASE, lines);
+        String manualNr=platformAsnNr==null ? "" : platformAsnNr.trim();
+        if(!manualNr.isEmpty() && !manualNr.matches("[A-Za-z0-9_-]{1,128}")) throw new IllegalArgumentException("Noon ASN 入仓号格式无效");
+        if(!manualNr.isEmpty()) fingerprint=AsnRules.sha256Hex(fingerprint+"|PLATFORM|"+manualNr);
+        if (firstLegId!=null)
+        {
+            requireArrivedFirstLeg(firstLegId,siteCode,true);
+            fingerprint=AsnRules.sha256Hex(fingerprint+"|FIRST_LEG|"+firstLegId);
+        }
         AsnResult replayed = replayDoneCreate(requestId, fingerprint);
         if (replayed != null) return replayed;
+
+        if (firstLegId!=null)
+        {
+            for (AsnCreateLine line : lines)
+            {
+                Integer count=jdbc.queryForObject("SELECT COUNT(*) FROM pur_order_item i JOIN log_first_leg_po p ON p.po_id=i.pur_order_id WHERE p.first_leg_id=? AND i.id=?",Integer.class,firstLegId,line.purOrderItemId());
+                if (count==null || count!=1) throw new IllegalArgumentException("采购明细不属于所选头程："+line.purOrderItemId());
+            }
+        }
 
         List<DirectSource> sources = new ArrayList<>(lines.size());
         for (AsnCreateLine line : lines)
@@ -227,6 +275,14 @@ public class AsnService
 
         LocalDateTime now = AsnRules.now();
         long asnId = insertAsn(siteCode, fbn.warehouseCode(), AsnRules.SOURCE_MODE_DIRECT_PURCHASE, now);
+        if(!manualNr.isEmpty()) {
+            jdbc.queryForList("SELECT id FROM noon_asn_platform WHERE site_code=? AND platform_asn_nr=? FOR UPDATE",Long.class,siteCode,manualNr);
+            Integer existing=jdbc.queryForObject("SELECT COUNT(*) FROM noon_platform_asn_binding b JOIN noon_asn_platform p ON p.id=b.platform_asn_id WHERE p.site_code=? AND p.platform_asn_nr=?",Integer.class,siteCode,manualNr);
+            if(existing!=null && existing>0) throw new IllegalArgumentException("该 Noon ASN 入仓号已关联其他系统单");
+            try { jdbc.update("INSERT INTO noon_asn_manual_number(asn_id,site_code,platform_asn_nr) VALUES(?,?,?)",asnId,siteCode,manualNr); }
+            catch(DuplicateKeyException e) { throw new IllegalArgumentException("该 Noon ASN 入仓号已被其他单据使用"); }
+        }
+        if (firstLegId!=null) jdbc.update("INSERT INTO log_first_leg_asn(asn_id,first_leg_id) VALUES(?,?)",asnId,firstLegId);
 
         int totalQty = 0;
         for (int i = 0; i < lines.size(); i++)
@@ -580,6 +636,7 @@ public class AsnService
         AsnHead head = loadAsnOrNull(row.asnId());
         if (head == null) return null;
         guard.requireSite(head.siteCode());
+        if (STATUS_CANCELLED.equals(head.status())) throw new IllegalArgumentException("原 ASN 草稿已取消，请重新创建");
         AsnResult stored = readResult(row.resultJson());
         if (stored.asnId() == null || stored.asnId() != head.id())
             throw new IllegalStateException("ASN 幂等结果与头记录不一致: requestId=" + rid);
@@ -611,6 +668,25 @@ public class AsnService
      * <p><b>只读无锁</b>（展示用途，不得出现 {@code FOR UPDATE}）：口径与 {@link #requireDirectSource}
      * 共用同一 {@link #availability} helper；下单时仍由 create 在 {@code pur_order_item} 行锁内权威校验兜底。
      */
+    private String requireArrivedFirstLeg(long id, String expectedSite, boolean lock)
+    {
+        if (id<=0) throw new IllegalArgumentException("头程单编号无效");
+        List<Map<String,Object>> rows=jdbc.queryForList("SELECT site_code,status FROM log_first_leg WHERE id=?"+(lock?" FOR UPDATE":""),id);
+        if (rows.isEmpty()) throw new IllegalArgumentException("头程单不存在");
+        String site=guard.requireSite((String)rows.get(0).get("site_code"));
+        if (expectedSite!=null && !site.equals(expectedSite)) throw new IllegalArgumentException("头程与 ASN 站点不一致");
+        if (!"ARRIVED".equals(rows.get(0).get("status"))) throw new IllegalArgumentException("头程须确认到海外后才能创建 ASN");
+        return site;
+    }
+
+    @Transactional(readOnly = true)
+    public List<AsnAvailableItem> availableItemsForFirstLeg(long firstLegId)
+    {
+        String site=requireArrivedFirstLeg(firstLegId,null,false);
+        java.util.Set<Long> orders=new java.util.HashSet<>(jdbc.queryForList("SELECT po_id FROM log_first_leg_po WHERE first_leg_id=?",Long.class,firstLegId));
+        return availableItems(site).stream().filter(item -> orders.contains(item.orderId())).toList();
+    }
+
     @Transactional(readOnly = true)
     public List<AsnAvailableItem> availableItems(String siteCode)
     {
@@ -630,8 +706,11 @@ public class AsnService
             DirectAvailability available = availability(qtyReceived,
                     directShippedQtyNoLock(item.id()), inboundReceivedQtyNoLock(item.id()));
             if (available.avail() <= 0) continue;
+            List<String> partners=jdbc.queryForList("SELECT DISTINCT partner_sku FROM md_partner_sku WHERE site_code=? AND sku_id=? AND business_model='noon' AND status='ACTIVE'",String.class,site,item.skuId());
             rows.add(new AsnAvailableItem(item.id(), item.purOrderId(), item.orderNo(), item.skuId(),
-                    available.received(), available.shipped(), available.inbound(), available.avail()));
+                    available.received(), available.shipped(), available.inbound(), available.avail(),
+                    jdbc.queryForObject("SELECT sku_code FROM md_sku WHERE id=?",String.class,item.skuId()),partners.size()==1 ? partners.get(0) : null,
+                    jdbc.queryForObject("SELECT image_url FROM md_sku WHERE id=?",String.class,item.skuId())));
         }
         return rows;
     }
@@ -646,12 +725,12 @@ public class AsnService
         guard.requireSite(head.siteCode());
 
         AsnRow row = jdbc.query(HEAD_SELECT + " WHERE a.id=?", HEAD_MAPPER, asnId).get(0);
-        List<AsnItemRow> items = jdbc.query("SELECT i.id,i.sku_id,i.pur_order_item_id,i.partner_sku,i.batch_no,"
+        List<AsnItemRow> items = jdbc.query("SELECT i.id,i.sku_id,s.sku_code,s.image_url,i.pur_order_item_id,i.partner_sku,i.batch_no,"
                         + "i.qty_shipped,"
                         + "COALESCE(i.qty_received,0) AS qty_received,COALESCE(i.diff_qty,0) AS diff_qty,"
                         + "c.id AS child_id,c.batch_no AS child_batch_no,c.status AS child_status,"
                         + "c.split_seq AS child_split_seq "
-                        + "FROM log_asn_item i "
+                        + "FROM log_asn_item i LEFT JOIN md_sku s ON s.id=i.sku_id "
                         + "LEFT JOIN inv_batch p ON p.batch_no=i.batch_no "
                         + "LEFT JOIN inv_batch c ON c.parent_batch_id=p.id AND c.asn_no=? "
                         + "WHERE i.asn_id=? ORDER BY i.id",
@@ -664,7 +743,9 @@ public class AsnService
             + "a.source_mode,a.sealed_at,a.created_at,"
             + "(SELECT COUNT(*) FROM log_asn_item i WHERE i.asn_id=a.id) AS item_count,"
             + "(SELECT COALESCE(SUM(i.qty_shipped),0) FROM log_asn_item i WHERE i.asn_id=a.id) AS qty_shipped_total,"
-            + "(SELECT COALESCE(SUM(i.qty_received),0) FROM log_asn_item i WHERE i.asn_id=a.id) AS qty_received_total "
+            + "(SELECT COALESCE(SUM(i.qty_received),0) FROM log_asn_item i WHERE i.asn_id=a.id) AS qty_received_total, "
+            + "(SELECT f.shipment_no FROM log_first_leg_asn l JOIN log_first_leg f ON f.id=l.first_leg_id WHERE l.asn_id=a.id) AS first_leg_no, "
+            + "COALESCE((SELECT p.platform_asn_nr FROM noon_platform_asn_binding b JOIN noon_asn_platform p ON p.id=b.platform_asn_id WHERE b.asn_id=a.id),(SELECT m.platform_asn_nr FROM noon_asn_manual_number m WHERE m.asn_id=a.id)) AS platform_asn_nr "
             + "FROM log_asn a";
 
     private static final RowMapper<AsnRow> HEAD_MAPPER = (rs, i) -> new AsnRow(
@@ -678,7 +759,7 @@ public class AsnService
             rs.getObject("qty_received_total", Integer.class),
             toLocal(rs.getTimestamp("sealed_at")),
             toLocal(rs.getTimestamp("created_at")),
-            rs.getString("source_mode"));
+            rs.getString("source_mode"), rs.getString("first_leg_no"), rs.getString("platform_asn_nr"));
 
     private static final RowMapper<AsnItemRow> ITEM_MAPPER = (rs, i) -> new AsnItemRow(
             rs.getLong("id"),
@@ -692,7 +773,7 @@ public class AsnService
             rs.getString("child_batch_no"),
             rs.getString("child_status"),
             rs.getObject("child_split_seq", Integer.class),
-            rs.getObject("pur_order_item_id", Long.class));
+            rs.getObject("pur_order_item_id", Long.class), rs.getString("sku_code"), rs.getString("image_url"));
 
     private static LocalDateTime toLocal(java.sql.Timestamp timestamp)
     {
@@ -826,7 +907,7 @@ public class AsnService
         RequestRow row = rows.get(0);
         requireSameCreateRequest(row, fingerprint);
         if (!"DONE".equals(row.status())) return null;
-        return replayResult(row);
+        return replayCreateResult(row);
     }
 
     /**
@@ -852,8 +933,16 @@ public class AsnService
             requireSameCreateRequest(row, fingerprint);
             if (!"DONE".equals(row.status()))
                 throw new IllegalArgumentException("同一 ASN 建单请求正在处理中，请稍后重试");
-            return replayResult(row);
+            return replayCreateResult(row);
         }
+    }
+
+    private AsnResult replayCreateResult(RequestRow row)
+    {
+        AsnHead head=loadAsnOrNull(row.asnId());
+        if (head!=null && STATUS_CANCELLED.equals(head.status()))
+            throw new IllegalArgumentException("原 ASN 草稿已取消，请重新创建");
+        return replayResult(row);
     }
 
     /** CREATE 幂等键只绑定内容（建单时尚无 asnId）：指纹不一致即 400。 */
@@ -1259,19 +1348,21 @@ public class AsnService
      */
     private long directShippedQty(long purOrderItemId)
     {
-        List<Integer> shipped = jdbc.query("SELECT qty_shipped FROM log_asn_item "
-                        + "WHERE pur_order_item_id=? FOR UPDATE",
-                (rs, i) -> rs.getInt("qty_shipped"), purOrderItemId);
+        List<Map<String,Object>> shipped = jdbc.queryForList("SELECT asn_id,qty_shipped FROM log_asn_item "
+                        + "WHERE pur_order_item_id=? FOR UPDATE", purOrderItemId);
         long total = 0L;
-        for (Integer qty : shipped) total += qty == null ? 0 : qty;
+        for (Map<String,Object> row : shipped) {
+            String status=jdbc.queryForObject("SELECT status FROM log_asn WHERE id=? FOR UPDATE",String.class,row.get("asn_id"));
+            if (!STATUS_CANCELLED.equals(status)) total+=((Number)row.get("qty_shipped")).longValue();
+        }
         return total;
     }
 
     /** 只读版已直发合计（供无锁的 available-items 展示接口；口径与 {@link #directShippedQty} 相同）。 */
     private long directShippedQtyNoLock(long purOrderItemId)
     {
-        Long sum = jdbc.queryForObject("SELECT COALESCE(SUM(qty_shipped),0) FROM log_asn_item "
-                + "WHERE pur_order_item_id=?", Long.class, purOrderItemId);
+        Long sum = jdbc.queryForObject("SELECT COALESCE(SUM(i.qty_shipped),0) FROM log_asn_item i JOIN log_asn a ON a.id=i.asn_id "
+                + "WHERE i.pur_order_item_id=? AND a.status<>'CANCELLED'", Long.class, purOrderItemId);
         return sum == null ? 0L : sum;
     }
 

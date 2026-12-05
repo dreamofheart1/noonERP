@@ -14,7 +14,7 @@ import java.util.List;
  * 旧调用用四参兼容构造器（见下），等价于 {@code LOCAL_BATCH}，行为与 M4 逐字节一致。
  */
 public record AsnCreateInput(String siteCode, String warehouseCode, String requestId, Long operatorId,
-                             List<AsnCreateLine> lines, String sourceMode)
+                             List<AsnCreateLine> lines, String sourceMode, Long firstLegId, String platformAsnNr)
 {
     public AsnCreateInput
     {
@@ -25,6 +25,13 @@ public record AsnCreateInput(String siteCode, String warehouseCode, String reque
     public AsnCreateInput(String siteCode, String warehouseCode, String requestId, Long operatorId,
                           List<AsnCreateLine> lines)
     {
-        this(siteCode, warehouseCode, requestId, operatorId, lines, null);
+        this(siteCode, warehouseCode, requestId, operatorId, lines, null, null, null);
     }
+    public AsnCreateInput(String siteCode, String warehouseCode, String requestId, Long operatorId,
+                          List<AsnCreateLine> lines, String sourceMode)
+    {
+        this(siteCode, warehouseCode, requestId, operatorId, lines, sourceMode, null, null);
+    }
+    public AsnCreateInput(String siteCode,String warehouseCode,String requestId,Long operatorId,List<AsnCreateLine> lines,String sourceMode,Long firstLegId)
+    { this(siteCode,warehouseCode,requestId,operatorId,lines,sourceMode,firstLegId,null); }
 }

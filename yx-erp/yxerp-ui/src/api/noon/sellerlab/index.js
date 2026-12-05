@@ -24,11 +24,32 @@ export function listSalesItems(query) {
 
 // ASN 平台快照同步与列表（平台编号与 ERP 内部编号分开）
 export function syncPlatformAsn(query) {
-  return request({ url: BASE + '/asn/sync', method: 'post', params: query })
+  return request({ url: BASE + '/asn/sync', method: 'post', params: query, timeout: 600000 })
 }
 
 export function listPlatformAsn(query) {
   return request({ url: BASE + '/asn/list', method: 'get', params: query })
+}
+export function listPlatformAsnStatuses(siteCode) {
+  return request({ url: BASE + '/asn/statuses', method: 'get', params: { siteCode } })
+}
+export function fetchPlatformAsnDetail(params) {
+  return request({ url: BASE + '/asn-link/fetch', method: 'post', params, timeout: 600000 })
+}
+export function getPlatformAsnDetail(params) {
+  return request({ url: BASE + '/asn-link/detail', method: 'get', params })
+}
+export function listPlatformAsnCandidates(firstLegId) {
+  return request({ url: BASE + '/asn-link/candidates', method: 'get', params: { firstLegId } })
+}
+export function listPlatformAsnSiteCandidates(params) {
+  return request({ url: BASE + '/asn-link/site-candidates', method: 'get', params })
+}
+export function previewPlatformAsnBinding(params) {
+  return request({ url: BASE + '/asn-link/preview', method: 'get', params })
+}
+export function bindPlatformAsn(data) {
+  return request({ url: BASE + '/asn-link/bind', method: 'post', data })
 }
 
 // 期初建议（只读）与确认建账（需显式成本）

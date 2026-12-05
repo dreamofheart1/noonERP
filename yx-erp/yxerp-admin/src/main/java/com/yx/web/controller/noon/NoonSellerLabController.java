@@ -74,10 +74,15 @@ public class NoonSellerLabController
     @GetMapping("/asn/list")
     public AjaxResult listAsn(@RequestParam(defaultValue = "AE") String siteCode,
                               @RequestParam(defaultValue = "0") int offset,
-                              @RequestParam(defaultValue = "50") int limit)
+                              @RequestParam(defaultValue = "50") int limit,
+                              @RequestParam(required = false) String status)
     {
-        return AjaxResult.success(service.listAsn(siteCode, offset, Math.min(Math.max(limit, 1), 200)));
+        return AjaxResult.success(service.listAsn(siteCode, offset, Math.min(Math.max(limit, 1), 200), status));
     }
+
+    @PreAuthorize("@ss.hasPermi('noon:inventory:asn:list')")
+    @GetMapping("/asn/statuses")
+    public AjaxResult listAsnStatuses(@RequestParam(defaultValue = "AE") String siteCode) { return AjaxResult.success(service.listAsnStatuses(siteCode)); }
 
     /** 库存简单数量对比：官方快照 vs ERP 四态台账；口径/映射不一致明确标注，不认定丢货。 */
     @PreAuthorize("@ss.hasPermi('noon:masterdata:sku:list')")

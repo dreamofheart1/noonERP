@@ -955,11 +955,59 @@ class AsnServiceTest
     // ------------------------------------------------------ M6 采购直发 FBN
 
     @Test
+    void firstLegCanCreatePartialAsnsAndRejectsOtherOrders()
+    {
+        login(1L);
+        newWarehouse("WH-FBN-FL", "AE", "FBN", 1, "ACTIVE");
+        long sku=newSku("SKU-ASN-FL","ACTIVE");
+        jdbc.update("update md_sku set image_url='https://example.invalid/fl.jpg' where id=?",sku);
+        jdbc.update("INSERT INTO md_partner_sku VALUES('AE',?,'PARTNER-FL','noon','ACTIVE')",sku);
+        long order=newPurchaseOrder("AE"), otherOrder=newPurchaseOrder("AE");
+        long item=newPurchaseItem(order,sku,10,10,"9.0000");
+        long otherItem=newPurchaseItem(otherOrder,sku,2,2,"9.0000");
+        newReceipt(order,item,10,"9.0000",LocalDateTime.of(2026,7,1,9,0));
+        newReceipt(otherOrder,otherItem,2,"9.0000",LocalDateTime.of(2026,7,1,9,0));
+        jdbc.update("INSERT INTO log_first_leg(id,site_code,status) VALUES(1,'AE','IN_TRANSIT')");
+        jdbc.update("INSERT INTO log_first_leg_po(first_leg_id,po_id) VALUES(1,?)",order);
+        assertThrows(IllegalArgumentException.class,()->service.availableItemsForFirstLeg(1));
+        jdbc.update("UPDATE log_first_leg SET status='ARRIVED' WHERE id=1");
+        assertEquals(10,service.availableItemsForFirstLeg(1).get(0).avail());
+        assertEquals("SKU-ASN-FL",service.availableItemsForFirstLeg(1).get(0).skuCode());
+        assertEquals("PARTNER-FL",service.availableItemsForFirstLeg(1).get(0).partnerSku());
+        assertEquals("https://example.invalid/fl.jpg",service.availableItemsForFirstLeg(1).get(0).imageUrl());
+        String request=rid();
+        AsnCreateInput first=new AsnCreateInput("AE",null,request,null,List.of(new AsnCreateLine(sku,null,6,null,item)),"DIRECT_PURCHASE",1L,"NOON123");
+        AsnResult firstResult=service.create(first);
+        assertEquals("NOON123",service.get(firstResult.asnId()).head().platformAsnNr());
+        assertThrows(IllegalArgumentException.class,()->service.create(new AsnCreateInput("AE",null,rid(),null,List.of(new AsnCreateLine(sku,null,1,null,item)),"DIRECT_PURCHASE",1L,"NOON123")));
+        assertTrue(service.create(first).replayed());
+        assertEquals(1L,jdbc.queryForObject("SELECT first_leg_id FROM log_first_leg_asn WHERE asn_id=?",Long.class,firstResult.asnId()));
+        assertEquals(4,service.availableItemsForFirstLeg(1).get(0).avail());
+        jdbc.update("UPDATE log_asn SET status='SEALED' WHERE id=?",firstResult.asnId());
+        assertThrows(IllegalArgumentException.class,()->service.cancelDraft(firstResult.asnId()));
+        jdbc.update("UPDATE log_asn SET status='DRAFT' WHERE id=?",firstResult.asnId());
+        assertThrows(IllegalArgumentException.class,()->service.create(new AsnCreateInput("AE","WH-FBN-FL",rid(),null,List.of(new AsnCreateLine(sku,null,5,null,item)),"DIRECT_PURCHASE",1L)));
+        assertThrows(IllegalArgumentException.class,()->service.create(new AsnCreateInput("AE","WH-FBN-FL",rid(),null,List.of(new AsnCreateLine(sku,null,1,null,otherItem)),"DIRECT_PURCHASE",1L)));
+        service.create(new AsnCreateInput("AE","WH-FBN-FL",rid(),null,List.of(new AsnCreateLine(sku,null,4,null,item)),"DIRECT_PURCHASE",1L));
+        assertTrue(service.availableItemsForFirstLeg(1).isEmpty());
+        jdbc.update("INSERT INTO noon_platform_asn_binding VALUES(9,1,?)",firstResult.asnId());
+        service.cancelDraft(firstResult.asnId());
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM noon_asn_manual_number WHERE asn_id=?",Integer.class,firstResult.asnId()));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM noon_platform_asn_binding WHERE asn_id=?",Integer.class,firstResult.asnId()));
+        assertEquals(6,service.availableItemsForFirstLeg(1).get(0).avail());
+        assertEquals("CANCELLED",jdbc.queryForObject("SELECT status FROM log_asn WHERE id=?",String.class,firstResult.asnId()));
+        assertThrows(IllegalArgumentException.class,()->service.create(first));
+        service.create(new AsnCreateInput("AE","WH-FBN-FL",rid(),null,List.of(new AsnCreateLine(sku,null,6,null,item)),"DIRECT_PURCHASE",1L));
+        assertTrue(service.availableItemsForFirstLeg(1).isEmpty());
+    }
+
+    @Test
     void directPurchaseCreatesSealReceivesWithReceiptCostAndNoLocalStock()
     {
         login(1L);
         long fbn = newWarehouse("WH-FBN-D1", "AE", "FBN", 1, "ACTIVE");
         long sku = newSku("SKU-ASN-D1", "ACTIVE");
+        jdbc.update("update md_sku set image_url='https://example.invalid/item.jpg' where id=?",sku);
         long order = newPurchaseOrder("AE");
         long poItem = newPurchaseItem(order, sku, 10, 10, "12.0000");
         LocalDateTime firstReceivedAt = LocalDateTime.of(2026, 7, 1, 9, 0, 12);
@@ -970,6 +1018,9 @@ class AsnServiceTest
         AsnResult created = service.create(new AsnCreateInput("AE", "WH-FBN-D1", rid(), null,
                 List.of(new AsnCreateLine(sku, null, 10, "P-D1", poItem)), "DIRECT_PURCHASE"));
         assertFalse(created.replayed());
+        assertEquals("SKU-ASN-D1",service.get(created.asnId()).items().get(0).skuCode());
+        assertEquals("P-D1",service.get(created.asnId()).items().get(0).partnerSku());
+        assertEquals("https://example.invalid/item.jpg",service.get(created.asnId()).items().get(0).imageUrl());
         assertEquals("DIRECT_PURCHASE", jdbc.queryForObject("select source_mode from log_asn where id=?",
                 String.class, created.asnId()));
         Map<String, Object> item = jdbc.queryForMap("select id,sku_id,pur_order_item_id,batch_no,"
@@ -1518,8 +1569,15 @@ class AsnServiceTest
      */
     private void createTables()
     {
+        jdbc.execute("create table log_first_leg (id bigint primary key, site_code varchar(16), status varchar(24), shipment_no varchar(64))");
+        jdbc.execute("create table log_first_leg_po (first_leg_id bigint, po_id bigint)");
+        jdbc.execute("create table log_first_leg_asn (asn_id bigint primary key, first_leg_id bigint)");
+        jdbc.execute("create table noon_platform_asn_binding (platform_asn_id bigint primary key, first_leg_id bigint, asn_id bigint)");
+        jdbc.execute("create table noon_asn_manual_number (asn_id bigint primary key,site_code varchar(16),platform_asn_nr varchar(128),unique(site_code,platform_asn_nr))");
+        jdbc.execute("create table noon_asn_platform (id bigint primary key, site_code varchar(16), platform_asn_nr varchar(128))");
+        jdbc.execute("create table md_partner_sku (site_code varchar(16),sku_id bigint,partner_sku varchar(128),business_model varchar(24),status varchar(16))");
         jdbc.execute("create table md_sku (id bigint auto_increment primary key, sku_code varchar(64) not null, "
-                + "name_en varchar(512), status varchar(16) not null default 'ACTIVE', "
+                + "name_en varchar(512), image_url varchar(512), status varchar(16) not null default 'ACTIVE', "
                 + "constraint uk_sku_code unique(sku_code))");
         jdbc.execute("create table md_warehouse (id bigint auto_increment primary key, "
                 + "warehouse_code varchar(64) not null, site_code varchar(16) not null, "

@@ -9,13 +9,15 @@ import java.util.List;
  */
 public record OrderRow(long id, String orderNo, Long supplierId, String siteCode, String currency,
                        BigDecimal totalAmount, String status, String source, String sourceRefNo,
-                       Long operatorId, List<OrderItemRow> items, BigDecimal paidAmount)
+                       Long operatorId, List<OrderItemRow> items, BigDecimal paidAmount, String createdAt)
 {
+    public OrderRow(long id,String orderNo,Long supplierId,String siteCode,String currency,BigDecimal totalAmount,String status,String source,String sourceRefNo,Long operatorId,List<OrderItemRow> items,BigDecimal paidAmount)
+    { this(id,orderNo,supplierId,siteCode,currency,totalAmount,status,source,sourceRefNo,operatorId,items,paidAmount,null); }
     public OrderRow(long id, String orderNo, Long supplierId, String siteCode, String currency,
                     BigDecimal totalAmount, String status, String source, String sourceRefNo,
                     Long operatorId, List<OrderItemRow> items)
     {
-        this(id, orderNo, supplierId, siteCode, currency, totalAmount, status, source, sourceRefNo, operatorId, items, null);
+        this(id, orderNo, supplierId, siteCode, currency, totalAmount, status, source, sourceRefNo, operatorId, items, null, null);
     }
     public OrderRow
     {

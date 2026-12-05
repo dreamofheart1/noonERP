@@ -8,7 +8,8 @@ import java.time.LocalDateTime;
  */
 public record AsnRow(Long asnId, String asnNo, String siteCode, String warehouseCode, String status,
                      Integer itemCount, Integer qtyShippedTotal, Integer qtyReceivedTotal,
-                     LocalDateTime sealedAt, LocalDateTime createdAt, String sourceMode)
+                     LocalDateTime sealedAt, LocalDateTime createdAt, String sourceMode,
+                     String firstLegNo, String platformAsnNr)
 {
     /** 兼容旧调用（无来源模式字段）的构造器，sourceMode 视为本地仓批次。 */
     public AsnRow(Long asnId, String asnNo, String siteCode, String warehouseCode, String status,
@@ -16,6 +17,6 @@ public record AsnRow(Long asnId, String asnNo, String siteCode, String warehouse
                   LocalDateTime sealedAt, LocalDateTime createdAt)
     {
         this(asnId, asnNo, siteCode, warehouseCode, status, itemCount, qtyShippedTotal,
-                qtyReceivedTotal, sealedAt, createdAt, "LOCAL_BATCH");
+                qtyReceivedTotal, sealedAt, createdAt, "LOCAL_BATCH", null, null);
     }
 }

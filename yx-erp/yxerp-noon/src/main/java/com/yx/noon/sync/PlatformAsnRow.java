@@ -8,8 +8,12 @@ import com.fasterxml.jackson.databind.JsonNode;
  */
 public record PlatformAsnRow(String siteCode, String platformAsnNr, String status,
                              String dstWarehouseCode, Integer expectedQty, Integer qtyReceived,
-                             Integer qtyPutaway, String platformUpdatedAt, String itemsJson)
+                             Integer qtyPutaway, String platformUpdatedAt, String itemsJson,
+                             String firstLegNo, String erpAsnNo)
 {
+    public PlatformAsnRow(String siteCode, String platformAsnNr, String status, String dstWarehouseCode,
+                          Integer expectedQty, Integer qtyReceived, Integer qtyPutaway, String platformUpdatedAt, String itemsJson)
+    { this(siteCode,platformAsnNr,status,dstWarehouseCode,expectedQty,qtyReceived,qtyPutaway,platformUpdatedAt,itemsJson,null,null); }
     public static PlatformAsnRow from(JsonNode n, String site)
     {
         JsonNode items = n.path("items");

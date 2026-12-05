@@ -41,6 +41,9 @@
             <div v-if="!quantityMap[props.row.id]" class="expand-loading">正在加载数量分布…</div>
             <template v-else>
               <el-alert :title="quantityMap[props.row.id].scopeNote" type="info" :closable="false" show-icon />
+              <div class="stage-guide">
+                <strong>阶段说明：</strong>采购单确认后计入采购中，采购收货后仍保留；头程确认发运后转入头程中，到海外后未送仓的数量仍在头程中；ASN 封单发运后，本次发运的数量转入送仓中，官方仓实收后转入仓库库存。头程和 ASN 草稿不会改变阶段；分批发运按实际发运数量逐批转移。
+              </div>
               <el-row :gutter="12" style="margin-top:12px">
                 <el-col :span="6" v-for="st in quantityMap[props.row.id].stages" :key="st.stage">
                   <el-card shadow="never" class="stage-card">
@@ -55,7 +58,7 @@
               </el-row>
               <div class="pending-box">
                 <div v-for="p in quantityMap[props.row.id].pendingStages" :key="p.stage">
-                  {{ p.label }}：待接入 — {{ p.reason }}
+                  {{ p.label }}：{{ p.stage === 'ASN_SHORTAGE' ? '待核对' : '待接入' }} — {{ p.reason }}
                 </div>
               </div>
             </template>
@@ -159,7 +162,8 @@ const total = ref(0)
 const title = ref("")
 const quantityMap = reactive({})
 function handleExpandChange(row, expandedRows) {
-  if (!expandedRows.some(r => r.id === row.id) || quantityMap[row.id]) return
+  if (!expandedRows.some(r => r.id === row.id)) return
+  delete quantityMap[row.id]
   getPartnerSkuQuantity(row.id).then(res => { quantityMap[row.id] = res.data || null })
     .catch(() => { quantityMap[row.id] = { scopeNote: '数量分布加载失败，请重试', stages: [], pendingStages: [] } })
 }
@@ -233,6 +237,7 @@ getList()
 .expand-panel { padding: 8px 20px 16px 56px; }
 .expand-loading { color: #909399; font-size: 13px; }
 .stage-card { background: #f8fafc; }
+.stage-guide { margin-top: 10px; color: #606266; line-height: 1.6; font-size: 13px; }
 .stage-label { font-size: 13px; color: #606266; }
 .stage-qty { font-size: 26px; font-weight: 600; color: #303133; margin: 6px 0; }
 .stage-source { font-size: 11px; color: #909399; line-height: 1.5; min-height: 32px; }

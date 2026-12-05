@@ -59,10 +59,14 @@ class PartnerSkuQuantityTest
                 + "site_code varchar(16) not null, status varchar(24) not null)");
         jdbc.execute("create table pur_order_item (id bigint auto_increment primary key, pur_order_id bigint not null, "
                 + "sku_id bigint not null, qty_ordered int not null, qty_received int not null default 0)");
+        jdbc.execute("create table log_first_leg (id bigint primary key, shipment_no varchar(64), site_code varchar(16), status varchar(24))");
+        jdbc.execute("create table log_first_leg_po (first_leg_id bigint, po_id bigint)");
         jdbc.execute("create table log_asn (id bigint auto_increment primary key, asn_no varchar(64) not null, "
                 + "site_code varchar(16) not null, status varchar(24) not null)");
         jdbc.execute("create table log_asn_item (id bigint auto_increment primary key, asn_id bigint not null, "
-                + "sku_id bigint not null, qty_shipped int not null, qty_received int default 0)");
+                + "sku_id bigint not null, qty_shipped int not null, qty_received int default 0, pur_order_item_id bigint)");
+        jdbc.execute("create table inv_inbound (id bigint primary key, status varchar(24))");
+        jdbc.execute("create table inv_inbound_item (id bigint primary key, inbound_id bigint, pur_order_item_id bigint, qty_qualified int)");
         jdbc.execute("create table md_warehouse (id bigint auto_increment primary key, warehouse_code varchar(64) not null, "
                 + "site_code varchar(16) not null, warehouse_name varchar(256), is_fbn smallint not null default 0)");
         jdbc.execute("create table inv_stock_ledger (id bigint auto_increment primary key, sku_id bigint not null, "
@@ -124,16 +128,49 @@ class PartnerSkuQuantityTest
         assertTrue(b.scopeNote().contains("汇总"));
         assertTrue(b.scopeNote().contains("非本映射独有"));
 
-        assertEquals(7, qty(b, "PURCHASING"));   // 10-3，DRAFT/RECEIVED 不计
+        assertEquals(18, qty(b, "PURCHASING"));   // 采购确认后计全部数量，收货不移出采购中
         assertEquals(3, qty(b, "IN_TRANSIT"));   // 4-1，DRAFT/RECEIVED 不计
         assertEquals(6, qty(b, "FBN_AVAILABLE"));
         assertEquals(2, qty(b, "LOCAL_AVAILABLE"));
-        assertEquals(1, b.stages().stream().filter(s -> s.stage().equals("PURCHASING"))
+        assertEquals(2, b.stages().stream().filter(s -> s.stage().equals("PURCHASING"))
                 .findFirst().orElseThrow().docs().size());
 
         assertEquals(1, b.pendingStages().size());
         assertEquals("NOON_FBN_LIVE", b.pendingStages().get(0).stage());
-        assertTrue(b.pendingStages().get(0).reason().contains("未接入"));
+        assertTrue(b.pendingStages().get(0).reason().contains("系统内部四态台账"));
+    }
+
+    @Test
+    void quantitiesMoveByActualStagesAndSplitAsnQuantities()
+    {
+        jdbc.update("insert into log_first_leg values (1,'FL-A','AE','DRAFT')");
+        jdbc.update("insert into log_first_leg_po values (1,1)");
+        assertEquals(0,qty(service.breakdown(1),"FIRST_LEG_IN_TRANSIT"));
+        assertEquals(18,qty(service.breakdown(1),"PURCHASING"));
+        jdbc.update("update log_first_leg set status='IN_TRANSIT' where id=1");
+        PartnerSkuQuantityBreakdown travelling=service.breakdown(1);
+        assertEquals(10,qty(travelling,"FIRST_LEG_IN_TRANSIT"));
+        assertEquals(8,qty(travelling,"PURCHASING"));
+        assertEquals(0,qty(service.breakdown(3),"FIRST_LEG_IN_TRANSIT"));
+        jdbc.update("update log_asn_item set pur_order_item_id=1 where id=1");
+        assertEquals(6,qty(service.breakdown(1),"FIRST_LEG_IN_TRANSIT"));
+        assertTrue(service.breakdown(1).scopeNote().contains("请核对"));
+        jdbc.update("update log_first_leg set status='ARRIVED' where id=1");
+        assertEquals(6,qty(service.breakdown(1),"FIRST_LEG_IN_TRANSIT"));
+        assertEquals(8,qty(service.breakdown(1),"PURCHASING"));
+        jdbc.update("update log_asn_item set pur_order_item_id=1 where id=2");
+        assertEquals(6,qty(service.breakdown(1),"FIRST_LEG_IN_TRANSIT")); // ASN 草稿尚未发运
+        jdbc.update("insert into inv_inbound values (1,'CONFIRMED')");
+        jdbc.update("insert into inv_inbound_item values (1,1,1,2)");
+        assertEquals(4,qty(service.breakdown(1),"FIRST_LEG_IN_TRANSIT"));
+        jdbc.update("update log_asn set status='RECEIVED' where id=1");
+        PartnerSkuQuantityBreakdown shortReceived=service.breakdown(1);
+        assertEquals(4,qty(shortReceived,"FIRST_LEG_IN_TRANSIT"));
+        assertEquals(0,qty(shortReceived,"IN_TRANSIT"));
+        assertTrue(shortReceived.pendingStages().stream().anyMatch(p -> p.stage().equals("ASN_SHORTAGE")));
+        jdbc.update("update log_asn set status='SEALED' where id=2");
+        assertEquals(2,qty(service.breakdown(1),"FIRST_LEG_IN_TRANSIT"));
+        assertEquals(2,qty(service.breakdown(1),"IN_TRANSIT"));
     }
 
     @Test

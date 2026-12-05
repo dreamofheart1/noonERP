@@ -227,7 +227,7 @@ public class NoonSellerLabSyncService
                                 + "ON DUPLICATE KEY UPDATE status=VALUES(status),dst_warehouse_code=VALUES(dst_warehouse_code),"
                                 + "expected_qty=VALUES(expected_qty),qty_received=VALUES(qty_received),"
                                 + "qty_putaway=VALUES(qty_putaway),platform_updated_at=VALUES(platform_updated_at),"
-                                + "items_json=VALUES(items_json),source=VALUES(source),synced_at=VALUES(synced_at)");
+                                + "source=VALUES(source),synced_at=VALUES(synced_at)");
                 ps.setString(1, site);
                 ps.setString(2, r.platformAsnNr());
                 ps.setString(3, emptyToNull(r.status()));
@@ -246,18 +246,35 @@ public class NoonSellerLabSyncService
 
     /** ASN 列表：仅平台快照，不关联 ERP 内部 ASN。 */
     public com.yx.noon.masterdata.PageResult<PlatformAsnRow> listAsn(String siteCode, int offset, int limit)
+    { return listAsn(siteCode,offset,limit,null); }
+
+    public List<String> listAsnStatuses(String siteCode)
+    {
+        String site=NoonSellerLabClient.requireSite(siteCode); guard.requireSite(site);
+        return jdbc.queryForList("SELECT DISTINCT status FROM noon_asn_platform WHERE site_code=? AND status IS NOT NULL AND status<>'' ORDER BY status",String.class,site);
+    }
+
+    public com.yx.noon.masterdata.PageResult<PlatformAsnRow> listAsn(String siteCode, int offset, int limit, String status)
     {
         String site = NoonSellerLabClient.requireSite(siteCode);
         guard.requireSite(site);
-        long total = jdbc.queryForObject("SELECT COUNT(*) FROM noon_asn_platform WHERE site_code=?", Long.class, site);
+        boolean filtered=status!=null && !status.isBlank();
+        if(filtered && status.length()>128) throw new IllegalArgumentException("状态无效");
+        long total = filtered ? jdbc.queryForObject("SELECT COUNT(*) FROM noon_asn_platform WHERE site_code=? AND status=?", Long.class, site,status)
+                : jdbc.queryForObject("SELECT COUNT(*) FROM noon_asn_platform WHERE site_code=?", Long.class, site);
+        String where=filtered ? "WHERE p.site_code=? AND p.status=? " : "WHERE p.site_code=? ";
+        Object[] args=filtered ? new Object[]{site,status,limit,offset} : new Object[]{site,limit,offset};
         List<PlatformAsnRow> rows = jdbc.query(
-                "SELECT platform_asn_nr,status,dst_warehouse_code,expected_qty,qty_received,qty_putaway,platform_updated_at "
-                        + "FROM noon_asn_platform WHERE site_code=? ORDER BY platform_asn_nr LIMIT ? OFFSET ?",
+                "SELECT p.platform_asn_nr,p.status,p.dst_warehouse_code,p.expected_qty,p.qty_received,p.qty_putaway,p.platform_updated_at, "
+                        + "f.shipment_no AS first_leg_no,a.asn_no AS erp_asn_no FROM noon_asn_platform p "
+                        + "LEFT JOIN noon_platform_asn_binding b ON b.platform_asn_id=p.id "
+                        + "LEFT JOIN log_first_leg f ON f.id=b.first_leg_id LEFT JOIN log_asn a ON a.id=b.asn_id "
+                        + where + "ORDER BY p.platform_updated_at DESC, p.id DESC LIMIT ? OFFSET ?",
                 (rs, i) -> new PlatformAsnRow(site, rs.getString("platform_asn_nr"), rs.getString("status"),
                         rs.getString("dst_warehouse_code"), integer(rs.getObject("expected_qty")),
                         integer(rs.getObject("qty_received")), integer(rs.getObject("qty_putaway")),
-                        ts(rs.getTimestamp("platform_updated_at")), null),
-                site, limit, offset);
+                        ts(rs.getTimestamp("platform_updated_at")), null,rs.getString("first_leg_no"),rs.getString("erp_asn_no")),
+                args);
         return new com.yx.noon.masterdata.PageResult<>(rows, total);
     }
 

@@ -15,9 +15,9 @@ import org.springframework.stereotype.Service;
  * 不记录 md_partner_sku.id；同一站点多条映射指向同一系统 SKU 时无法归属到单条映射，
  * 因此统一标注为「站点 + 系统 SKU 汇总」，禁止臆造分摊。</p>
  *
- * <p>阶段口径（各阶段互斥，不重复计同一批货）：
- * 采购中 = 已下单未收货（排除 DRAFT/CLOSED/CANCELLED）；
- * 头程在途 = ASN 已发运未官方收货（仅 SEALED，DRAFT 未发运、RECEIVED 已收完）；
+ * <p>阶段口径：采购确认后，尚未进入下一阶段的数量计入采购中；
+ * 头程发运后，已到海外但尚未送仓的数量仍计入头程阶段；
+ * 送仓在途 = ASN 已发运未官方收货（仅 SEALED）；
  * FBN 仓可用 / 本地仓可用 = 四态台账按仓库 is_fbn 区分。</p>
  *
  * <p>Noon 官方实时库存未接入，明确列为「待接入」，不以 0 冒充。</p>
@@ -57,15 +57,34 @@ public class PartnerSkuQuantityService
                 : "口径：站点 " + siteCode + " + 系统 SKU " + skuCode
                         + "；本站点当前仅此一条映射，汇总即本映射对应商品。";
 
+        Integer overlap=jdbc.queryForObject("SELECT COUNT(*) FROM log_first_leg f JOIN log_first_leg_po fp ON fp.first_leg_id=f.id "
+                + "JOIN pur_order_item pi ON pi.pur_order_id=fp.po_id JOIN log_asn_item ai ON ai.pur_order_item_id=pi.id "
+                + "JOIN log_asn a ON a.id=ai.asn_id WHERE f.site_code=? AND a.site_code=? AND pi.sku_id=? "
+                + "AND f.status='IN_TRANSIT' AND a.status='SEALED' AND ai.qty_shipped>ai.qty_received",Integer.class,siteCode,siteCode,skuId);
+        if (overlap!=null && overlap>0) scopeNote+=" 有采购明细的头程尚未到海外，但 ASN 已发运；请核对单据状态。";
+        Integer unlinked=jdbc.queryForObject("SELECT COUNT(*) FROM log_asn_item ai JOIN log_asn a ON a.id=ai.asn_id "
+                + "WHERE a.site_code=? AND ai.sku_id=? AND a.status='SEALED' AND ai.qty_shipped>ai.qty_received "
+                + "AND ai.pur_order_item_id IS NULL",Integer.class,siteCode,skuId);
+        if (unlinked!=null && unlinked>0) scopeNote+=" 部分送仓明细未关联采购明细，无法确认与采购或头程是否重复，请核对。";
+        Integer overAllocated=jdbc.queryForObject("SELECT COUNT(*) FROM pur_order_item i JOIN pur_order o ON o.id=i.pur_order_id "
+                + "WHERE o.site_code=? AND i.sku_id=? AND o.status NOT IN ('DRAFT','CANCELLED') AND ("+rawRemainingQuantity()+")<0",Integer.class,siteCode,skuId);
+        if (overAllocated!=null && overAllocated>0) scopeNote+=" 有采购明细的送仓与本地入库数量合计超过采购数量，余额按零显示，请核对。";
+
         List<StageQuantity> stages = new ArrayList<>();
         stages.add(purchasing(skuId, siteCode));
+        stages.add(firstLegInTransit(skuId, siteCode));
         stages.add(inTransit(skuId, siteCode));
         stages.add(warehouseAvailable(skuId, siteCode, true));
         stages.add(warehouseAvailable(skuId, siteCode, false));
 
-        List<PendingStage> pending = List.of(
-                new PendingStage("NOON_FBN_LIVE", "Noon 官方仓实时库存",
-                        "当前未接入 Noon FBN 实时库存 API；上方 FBN 仓可用为系统内部四态台账，不等同平台实时库存。"));
+        List<PendingStage> pending = new ArrayList<>();
+        pending.add(new PendingStage("NOON_FBN_LIVE", "Noon 官方仓实时库存",
+                "上方 FBN 仓可用为系统内部四态台账，不等同平台库存。"));
+        Long shortage=jdbc.queryForObject("SELECT COALESCE(SUM(ai.qty_shipped-ai.qty_received),0) "
+                + "FROM log_asn_item ai JOIN log_asn a ON a.id=ai.asn_id WHERE a.site_code=? AND ai.sku_id=? "
+                + "AND a.status='RECEIVED' AND ai.qty_shipped>ai.qty_received",Long.class,siteCode,skuId);
+        if (shortage!=null && shortage>0) pending.add(new PendingStage("ASN_SHORTAGE", "ASN 实收短少",
+                shortage+" 件未被官方仓登记实收，请核对送仓单；该数量不再计入送仓中。"));
 
         return new PartnerSkuQuantityBreakdown(
                 siteCode, skuId, skuCode, partnerSku, shared, scopeNote, stages, pending);
@@ -74,13 +93,40 @@ public class PartnerSkuQuantityService
     private StageQuantity purchasing(long skuId, String siteCode)
     {
         String sql = "SELECT o.id AS doc_id,o.order_no AS doc_no,"
-                + "(i.qty_ordered-i.qty_received) AS qty "
+                + remainingQuantity() + " AS qty "
                 + "FROM pur_order_item i JOIN pur_order o ON o.id=i.pur_order_id "
-                + "WHERE i.sku_id=? AND o.site_code=? AND o.status NOT IN ('DRAFT','CLOSED','CANCELLED') "
-                + "AND i.qty_ordered>i.qty_received ORDER BY o.id";
+                + "WHERE i.sku_id=? AND o.site_code=? AND o.status IN ('CONFIRMED','PARTIAL_RECEIVED','RECEIVED','CLOSED') "
+                + "AND NOT EXISTS (SELECT 1 FROM log_first_leg_po fp JOIN log_first_leg f ON f.id=fp.first_leg_id WHERE fp.po_id=o.id AND f.status IN ('IN_TRANSIT','ARRIVED')) "
+                + "AND " + remainingQuantity() + ">0 ORDER BY o.id";
         List<Map<String, Object>> rows = jdbc.queryForList(sql, skuId, siteCode);
-        return stage("PURCHASING", "采购中（已下单未收货）", rows,
-                "pur_order_item.qty_ordered − qty_received；排除 DRAFT/CLOSED/CANCELLED");
+        return stage("PURCHASING", "采购中", rows,
+                "采购单已确认，尚未进入头程、送仓或本地仓的数量；采购收货本身不移出此阶段");
+    }
+
+    /** 后续阶段占用以已封单的 ASN 发运量和已确认本地入库量为准；草稿不改变阶段。 */
+    private String remainingQuantity()
+    {
+        return "GREATEST(0,"+rawRemainingQuantity()+")";
+    }
+
+    private String rawRemainingQuantity()
+    {
+        return "i.qty_ordered - COALESCE((SELECT SUM(ai.qty_shipped) FROM log_asn_item ai "
+                + "JOIN log_asn a ON a.id=ai.asn_id WHERE ai.pur_order_item_id=i.id "
+                + "AND a.site_code=o.site_code AND a.status IN ('SEALED','RECEIVED')),0) - COALESCE((SELECT SUM(ii.qty_qualified) "
+                + "FROM inv_inbound_item ii JOIN inv_inbound ib ON ib.id=ii.inbound_id "
+                + "WHERE ii.pur_order_item_id=i.id AND ib.status IN ('CONFIRMED','CLOSED')),0)";
+    }
+
+    private StageQuantity firstLegInTransit(long skuId, String siteCode)
+    {
+        String sql = "SELECT f.id AS doc_id,f.shipment_no AS doc_no,SUM("+remainingQuantity()+") AS qty "
+                + "FROM log_first_leg f JOIN log_first_leg_po fp ON fp.first_leg_id=f.id "
+                + "JOIN pur_order o ON o.id=fp.po_id JOIN pur_order_item i ON i.pur_order_id=o.id "
+                + "WHERE f.site_code=? AND o.site_code=? AND i.sku_id=? AND f.status IN ('IN_TRANSIT','ARRIVED') "
+                + "GROUP BY f.id,f.shipment_no HAVING SUM("+remainingQuantity()+")>0 ORDER BY f.id";
+        return stage("FIRST_LEG_IN_TRANSIT", "头程中", jdbc.queryForList(sql, siteCode, siteCode, skuId),
+                "头程已发运；已到海外但未送仓的货仍在此阶段，按 ASN 和本地入库的实际数量扣除");
     }
 
     private StageQuantity inTransit(long skuId, String siteCode)
@@ -91,7 +137,7 @@ public class PartnerSkuQuantityService
                 + "WHERE i.sku_id=? AND a.site_code=? AND a.status='SEALED' "
                 + "AND i.qty_shipped>i.qty_received ORDER BY a.id";
         List<Map<String, Object>> rows = jdbc.queryForList(sql, skuId, siteCode);
-        return stage("IN_TRANSIT", "头程在途（已发运未官方收货）", rows,
+        return stage("IN_TRANSIT", "ASN 送仓在途（未官方收货）", rows,
                 "log_asn_item.qty_shipped − qty_received，仅 ASN SEALED；DRAFT 未发运、RECEIVED 已收完");
     }
 

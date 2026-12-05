@@ -1,7 +1,7 @@
 <template>
   <div class="app-container">
   <el-alert :title="`当前站点：${siteLabel} · ASN：DRAFT → SEALED → RECEIVED（子批次 SEALED 后为 IN_TRANSIT）；仅 DRAFT 可封单、仅 SEALED 可收货；Slot 预约未实现`" type="info" :closable="false" show-icon style="margin-bottom: 12px" />
-  <el-alert title="直发主路径：采购单 → 头程费用（关联采购单）→ ASN 采购直发 → FBN 官方仓实收。直发以采购收货成本为成本源，不经本地仓、不产生自有仓可用库存；FBN 官方仓为系统内部记录，不代表 Noon 平台已建仓/已预约。" type="warning" :closable="false" show-icon style="margin-bottom: 12px" />
+  <el-alert title="采购 → 头程运输 → ASN 送仓。ASN 草稿会占用数量，取消草稿可释放占用；系统单不代表已在 Noon 建单。" type="warning" :closable="false" show-icon style="margin-bottom: 12px" />
 
     <el-form :model="queryParams" ref="queryFormRef" size="small" :inline="true" v-show="showSearch">
       <el-form-item label="站点">
@@ -16,23 +16,19 @@
     <el-row :gutter="10" class="mb8">
       <el-col :span="1.5">
         <el-button type="primary" plain icon="Plus" size="mini" v-hasPermi="['noon:inventory:asn:create']" @click="handleCreate">新建 ASN</el-button>
+        <el-button plain icon="Refresh" size="mini" v-hasPermi="['noon:inventory:asn:list']" @click="router.push('/noon-official/asn-list')">同步 Noon ASN</el-button>
       </el-col>
       <right-toolbar v-model:showSearch="showSearch" @queryTable="getList"></right-toolbar>
     </el-row>
 
     <el-table v-loading="loading" :data="rows" size="small">
-      <el-table-column label="ID" prop="asnId" width="80" />
-      <el-table-column label="ASN 号" prop="asnNo" min-width="180" />
+      <el-table-column label="ASN 入仓号" min-width="180" show-overflow-tooltip><template #default="scope">{{ scope.row.platformAsnNr || '未填写' }}</template></el-table-column>
+      <el-table-column label="关联头程" prop="firstLegNo" min-width="160" show-overflow-tooltip />
       <el-table-column label="站点" prop="siteCode" width="70" />
       <el-table-column label="FBN 仓" prop="warehouseCode" width="130" />
-      <el-table-column label="来源" width="100">
-        <template #default="scope">
-          <el-tag size="small" :type="scope.row.sourceMode === 'DIRECT_PURCHASE' ? 'success' : 'info'" effect="plain">{{ scope.row.sourceMode === 'DIRECT_PURCHASE' ? '采购直发' : '本地仓批次' }}</el-tag>
-        </template>
-      </el-table-column>
       <el-table-column label="状态" prop="status" width="100">
         <template #default="scope">
-          <el-tag :type="scope.row.status === 'RECEIVED' ? 'success' : (scope.row.status === 'SEALED' ? 'warning' : 'info')">{{ { DRAFT: '草稿', SEALED: '已封单', RECEIVED: '已收货' }[scope.row.status] || scope.row.status }}</el-tag>
+          <el-tag :type="scope.row.status === 'RECEIVED' ? 'success' : (scope.row.status === 'SEALED' ? 'warning' : 'info')">{{ { DRAFT: '草稿', SEALED: '已封单', RECEIVED: '已收货', CANCELLED: '已取消' }[scope.row.status] || scope.row.status }}</el-tag>
         </template>
       </el-table-column>
       <el-table-column label="行数" prop="itemCount" width="70" />
@@ -40,6 +36,7 @@
       <el-table-column label="操作" align="center" min-width="200" class-name="small-padding fixed-width">
         <template #default="scope">
           <el-button link type="primary" size="mini" v-hasPermi="['noon:inventory:asn:list']" @click="handleDetail(scope.row)">详情</el-button>
+          <el-button link type="danger" size="mini" v-if="scope.row.status === 'DRAFT'" v-hasPermi="['noon:inventory:asn:create']" @click="handleCancel(scope.row)">取消草稿</el-button>
           <el-button link type="warning" size="mini" v-if="scope.row.status === 'DRAFT'" v-hasPermi="['noon:inventory:asn:seal']" @click="handleSeal(scope.row)">封单发运</el-button>
           <el-button link type="success" size="mini" v-if="scope.row.status === 'SEALED'" v-hasPermi="['noon:inventory:asn:receive']" @click="handleReceive(scope.row)">收货登记</el-button>
         </template>
@@ -56,29 +53,19 @@
             <el-option v-for="s in siteOptions" :key="s.value" :label="s.label" :value="s.value" />
           </el-select>
         </el-form-item>
-        <el-form-item label="FBN 仓编码" prop="warehouseCode">
-          <el-select v-model="createForm.warehouseCode" filterable clearable
-                     :loading="warehouseLoading"
-                     :placeholder="createForm.siteCode ? '选择系统内已维护的 FBN 仓' : '请先选择站点'"
-                     style="width: 100%">
-            <el-option v-for="w in warehouseOptions" :key="w.value" :label="w.label" :value="w.value" />
-          </el-select>
-          <div v-if="createForm.siteCode && !warehouseOptions.length && !warehouseLoading"
-               style="font-size:12px;color:#e6a23c;line-height:1.4">
-            当前站点暂无启用的 FBN 仓，请先在「仓库管理」维护仓库类型=FBN 且状态=启用的仓库。
-          </div>
+        <el-form-item label="ASN 入仓号">
+          <el-input v-model="createForm.platformAsnNr" maxlength="128" placeholder="填写 Noon 平台 ASN 号（可选）" />
+          <div style="font-size:12px;color:#909399">这是 Noon 平台的 ASN 号；仅记录编号，不会在 Noon 创建单据。</div>
         </el-form-item>
-        <el-form-item label="来源模式">
-          <el-radio-group v-model="createForm.sourceMode" @change="onSourceModeChange">
-            <el-radio-button value="DIRECT_PURCHASE">采购直发</el-radio-button>
-            <el-radio-button value="LOCAL_BATCH">本地仓批次</el-radio-button>
-          </el-radio-group>
-          <div v-if="createForm.sourceMode === 'DIRECT_PURCHASE'" style="font-size:12px;color:#e6a23c;line-height:1.4">
-            直发以采购收货成本为成本源、不经本地仓；采购明细须已收货且未超发。
-          </div>
+        <el-form-item v-if="createForm.sourceMode === 'DIRECT_PURCHASE'" label="头程单" required>
+          <el-select v-model="createForm.firstLegId" filterable clearable :loading="firstLegLoading" placeholder="请选择已到海外的头程单" style="width:100%" @change="onFirstLegChange">
+            <el-option v-for="f in firstLegOptions" :key="f.id" :label="f.shipment_no" :value="f.id" />
+          </el-select>
+          <div style="font-size:12px;color:#909399">只显示同站点已到海外的头程；只带出已登记采购收货且仍可安排的商品。</div>
         </el-form-item>
         <el-form-item label="明细行">
           <el-table :data="createForm.lines" size="mini">
+            <el-table-column label="图片" width="76" align="center"><template #default="s"><el-image v-if="s.row.imageUrl" :src="s.row.imageUrl" :preview-src-list="[s.row.imageUrl]" preview-teleported fit="contain" style="width:48px;height:48px"><template #error>暂无</template></el-image><span v-else>暂无</span></template></el-table-column>
             <el-table-column :label="createForm.sourceMode === 'DIRECT_PURCHASE' ? '采购明细（已收货）' : 'SKU ID'" :min-width="createForm.sourceMode === 'DIRECT_PURCHASE' ? 240 : 110">
               <template #default="s">
                 <el-select v-if="createForm.sourceMode === 'DIRECT_PURCHASE'" v-model="s.row.purOrderItemId"
@@ -91,14 +78,11 @@
             <el-table-column v-if="createForm.sourceMode === 'LOCAL_BATCH'" label="源批次号" min-width="150">
               <template #default="s"><el-input v-model="s.row.batchNo" placeholder="本地仓 OPEN 批次" /></template>
             </el-table-column>
-            <el-table-column v-if="createForm.sourceMode === 'DIRECT_PURCHASE'" label="SKU" width="90">
-              <template #default="s"><span>{{ s.row.skuId || '—' }}</span></template>
+            <el-table-column v-if="createForm.sourceMode === 'DIRECT_PURCHASE'" label="SKU" min-width="130">
+              <template #default="s"><span>{{ s.row.skuCode || '—' }}</span></template>
             </el-table-column>
             <el-table-column label="发运量" width="110">
               <template #default="s"><el-input v-model.number="s.row.qtyShipped" type="number" placeholder=">0" /></template>
-            </el-table-column>
-            <el-table-column label="Partner SKU" min-width="130">
-              <template #default="s"><el-input v-model="s.row.partnerSku" placeholder="可选" /></template>
             </el-table-column>
             <el-table-column width="60">
               <template #default="s"><el-button link type="danger" @click="createForm.lines.splice(s.$index,1)">删</el-button></template>
@@ -118,7 +102,7 @@
     <!-- 封单弹窗 -->
     <el-dialog title="封单发运" v-model="sealOpen" width="440px" append-to-body>
       <el-alert type="info" :closable="false" title="封单将生成在途子批次。本地仓模式另会扣减源仓可用；采购直发模式无源仓、不扣减，仅增加 FBN 仓在途。请确认货已实际发运。" />
-      <div style="margin-top: 12px">ASN：{{ sealTarget && sealTarget.asnNo }}</div>
+      <div style="margin-top: 12px">ASN 入仓号：{{ sealTarget?.platformAsnNr || '未填写' }}</div>
       <template #footer>
         <el-button @click="sealOpen = false">取 消</el-button>
         <el-button type="warning" :loading="submitting" @click="doSeal">确认封单</el-button>
@@ -126,15 +110,15 @@
     </el-dialog>
 
     <!-- 收货弹窗 -->
-    <el-dialog title="收货登记" v-model="receiveOpen" width="640px" append-to-body>
+    <el-dialog title="收货登记" v-model="receiveOpen" width="900px" append-to-body>
       <el-form ref="receiveFormRef" :model="receiveForm" label-width="90px" size="small">
         <el-form-item label="ASN">
-          <span>{{ receiveTarget && receiveTarget.asnNo }}</span>
+          <span>{{ receiveTarget?.platformAsnNr || '未填写' }}</span>
         </el-form-item>
         <el-form-item label="实收明细">
           <el-table :data="receiveForm.lines" size="mini">
-            <el-table-column label="行 ID" prop="asnItemId" width="80" />
-            <el-table-column label="SKU" prop="skuId" width="80" />
+            <el-table-column label="图片" width="76" align="center"><template #default="s"><el-image v-if="s.row.imageUrl" :src="s.row.imageUrl" :preview-src-list="[s.row.imageUrl]" preview-teleported fit="contain" style="width:48px;height:48px"><template #error>暂无</template></el-image><span v-else>暂无</span></template></el-table-column>
+            <el-table-column label="SKU" min-width="140" show-overflow-tooltip><template #default="s">{{ s.row.skuCode || s.row.partnerSku || '未找到' }}</template></el-table-column>
             <el-table-column label="发运量" prop="qtyShipped" width="80" />
             <el-table-column label="实收量" width="110">
               <template #default="s"><el-input v-model.number="s.row.qtyReceived" type="number" placeholder="0..发运量" /></template>
@@ -152,20 +136,19 @@
     </el-dialog>
 
     <!-- 详情弹窗 -->
-    <el-dialog title="ASN 详情" v-model="detailOpen" width="720px" append-to-body>
+    <el-dialog title="ASN 详情" v-model="detailOpen" width="1100px" append-to-body>
       <el-descriptions :column="2" border size="small" v-if="detail && detail.head">
-        <el-descriptions-item label="ASN 号">{{ detail.head.asnNo }}</el-descriptions-item>
-        <el-descriptions-item label="ID">{{ detail.head.asnId }}</el-descriptions-item>
+        <el-descriptions-item label="ASN 入仓号">{{ detail.head.platformAsnNr || '未填写' }}</el-descriptions-item>
+        <el-descriptions-item label="关联头程">{{ detail.head.firstLegNo || '未关联' }}</el-descriptions-item>
         <el-descriptions-item label="站点">{{ detail.head.siteCode }}</el-descriptions-item>
         <el-descriptions-item label="FBN 仓">{{ detail.head.warehouseCode }}</el-descriptions-item>
-        <el-descriptions-item label="来源模式">{{ detail.head.sourceMode === 'DIRECT_PURCHASE' ? '采购直发' : '本地仓批次' }}</el-descriptions-item>
         <el-descriptions-item label="状态">{{ detail.head.status }}</el-descriptions-item>
         <el-descriptions-item label="封单时间">{{ detail.head.sealedAt }}</el-descriptions-item>
       </el-descriptions>
       <div style="margin-top: 12px" v-if="detail && detail.items && detail.items.length">明细 / 批次血缘：</div>
       <el-table :data="(detail && detail.items) || []" size="mini" v-if="detail && detail.items && detail.items.length" style="margin-top: 6px">
-        <el-table-column label="行 ID" prop="id" width="80" />
-        <el-table-column label="SKU" prop="skuId" width="80" />
+        <el-table-column label="图片" width="76" align="center"><template #default="s"><el-image v-if="s.row.imageUrl" :src="s.row.imageUrl" :preview-src-list="[s.row.imageUrl]" preview-teleported fit="contain" style="width:48px;height:48px"><template #error>暂无</template></el-image><span v-else>暂无</span></template></el-table-column>
+        <el-table-column label="SKU" min-width="140" show-overflow-tooltip><template #default="s">{{ s.row.skuCode || s.row.partnerSku || '未找到' }}</template></el-table-column>
         <el-table-column label="源批次" prop="batchNo" min-width="150" />
         <el-table-column label="发运量" prop="qtyShipped" width="80" />
         <el-table-column label="实收量" prop="qtyReceived" width="80" />
@@ -178,11 +161,14 @@
 
 <script setup name="Asn">
 import { useSiteScope } from "@/composables/useSiteScope"
-import { ref, reactive, toRefs, getCurrentInstance } from 'vue'
-import { listAsn, getAsn, getAsnResult, createAsn, sealAsn, receiveAsn, listAvailablePoItems } from '@/api/noon/inbound/asn'
+import { ref, reactive, toRefs, getCurrentInstance, watch, onMounted } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { listAsn, getAsn, getAsnResult, createAsn, cancelAsn, sealAsn, receiveAsn, listFirstLegAvailableItems } from '@/api/noon/inbound/asn'
+import { listFirstLeg } from '@/api/noon/logistics/firstLeg'
 import { listWarehouse } from '@/api/noon/masterdata/warehouse'
 
 const { proxy } = getCurrentInstance()
+const route = useRoute(), router = useRouter()
 const loading = ref(false)
 const showSearch = ref(true)
 const rows = ref([])
@@ -197,13 +183,14 @@ const sealTarget = ref(null)
 const receiveTarget = ref(null)
 const poItemOptions = ref([])
 const poLoading = ref(false)
+const firstLegOptions = ref([]), firstLegLoading = ref(false)
 const warehouseOptions = ref([])
 const warehouseLoading = ref(false)
 
 const data = reactive({
   queryParams: { pageNum: 1, pageSize: 10, siteCode: null },
   // 新建 ASN 默认站点在 openCreate 时取自当前站点；ALL 时留空，必须由用户选择
-  createForm: { siteCode: null, warehouseCode: '', sourceMode: 'DIRECT_PURCHASE', lines: [] },
+  createForm: { siteCode: null, warehouseCode: '', sourceMode: 'DIRECT_PURCHASE', firstLegId: null, platformAsnNr: '', lines: [] },
   receiveForm: { asnId: null, lines: [] }
 })
 const { queryParams, createForm, receiveForm } = toRefs(data)
@@ -217,7 +204,7 @@ function readPending(action) { try { return localStorage.getItem(pendingKey(acti
 function writePending(action, rid) { try { localStorage.setItem(pendingKey(action), rid) } catch (e) {} }
 function clearPending(action) { try { localStorage.removeItem(pendingKey(action)) } catch (e) {} }
 
-const { siteFilter, siteLabel, siteOptions } = useSiteScope(() => {
+const { siteStore, siteFilter, siteLabel, siteOptions } = useSiteScope(() => {
   queryParams.value.siteCode = siteFilter.value || null
   queryParams.value.pageNum = 1
   getList()
@@ -245,19 +232,23 @@ function newLine() {
     : { skuId: null, batchNo: '', purOrderItemId: null, qtyShipped: null, partnerSku: '' }
 }
 function addLine() { createForm.value.lines.push(newLine()) }
-function onSourceModeChange() { createForm.value.lines = [newLine()]; if (createForm.value.sourceMode === 'DIRECT_PURCHASE') loadPoItems() }
+function onSourceModeChange() { createForm.value.lines = [newLine()]; createForm.value.firstLegId = null; poItemOptions.value = []; if (createForm.value.sourceMode === 'DIRECT_PURCHASE') loadFirstLegOptions() }
 function onPoItemChange(row) {
   const opt = poItemOptions.value.find(o => o.id === row.purOrderItemId)
-  if (opt) { row.skuId = opt.skuId; row.qtyReceived = opt.qtyReceived; row.avail = opt.avail; row.qtyShipped = Math.min(row.qtyShipped || opt.avail, opt.avail) || opt.avail }
+  if (opt) { row.skuId = opt.skuId; row.skuCode = opt.skuCode; row.imageUrl = opt.imageUrl; row.partnerSku = opt.partnerSku || ''; row.qtyReceived = opt.qtyReceived; row.avail = opt.avail; row.qtyShipped = Math.min(row.qtyShipped || opt.avail, opt.avail) || opt.avail }
 }
 
 // 拉取当前站点的可直发采购明细：额度由后端权威计算（已收 − 已建直发 ASN − 已本地入库），
 // 已发完的明细不返回；不按整单隐藏仍有余额的其他明细。
-function loadPoItems() {
-  const site = createForm.value.siteCode || siteFilter.value || undefined
-  if (!site || site === 'ALL') { poItemOptions.value = []; return }
+let poLoadSequence = 0
+async function loadPoItems() {
+  const id = createForm.value.firstLegId
+  const sequence = ++poLoadSequence
+  if (!id) { poItemOptions.value = []; return [] }
   poLoading.value = true
-  listAvailablePoItems(site).then(res => {
+  try {
+    const res = await listFirstLegAvailableItems(id)
+    if (sequence !== poLoadSequence) return []
     const rows = (res.data && res.data.rows) || (Array.isArray(res.data) ? res.data : []) || []
     poItemOptions.value = rows.map(it => {
       const received = Number(it.qtyReceived || 0)
@@ -265,12 +256,38 @@ function loadPoItems() {
       const inbound = Number(it.inboundQty || 0)
       const avail = Number(it.avail || 0)
       return {
-        id: it.purOrderItemId, skuId: it.skuId, orderNo: it.orderNo,
-        label: `${it.orderNo || ('PO#' + it.orderId)} · SKU${it.skuId} · 已收${received} · 已直发${shipped} · 已入库${inbound} · 可发≤${avail}`,
+        id: it.purOrderItemId, skuId: it.skuId, skuCode: it.skuCode, partnerSku: it.partnerSku, imageUrl: it.imageUrl, orderNo: it.orderNo,
+        label: `${it.orderNo || ('PO#' + it.orderId)} · ${it.skuCode || "未找到编码"} · 已收${received} · 已直发${shipped} · 已入库${inbound} · 可发≤${avail}`,
         qtyReceived: received, directShipped: shipped, inboundQty: inbound, avail: avail
       }
     })
-  }).catch(() => { poItemOptions.value = [] }).finally(() => { poLoading.value = false })
+    return poItemOptions.value
+  } catch (e) { if (sequence === poLoadSequence) poItemOptions.value = []; throw e }
+  finally { if (sequence === poLoadSequence) poLoading.value = false }
+}
+async function loadFirstLegOptions() {
+  const site=createForm.value.siteCode
+  if (!site || site==='ALL') { firstLegOptions.value=[]; return }
+  firstLegLoading.value=true
+  try {
+    const all=[]; let offset=0, total=0
+    do {
+      const res=await listFirstLeg({siteCode:site,status:'ARRIVED',offset,limit:200})
+      const data=res.data || {}; const batch=Array.isArray(data.rows)?data.rows:[]
+      total=Number(data.total || 0); all.push(...batch); offset+=batch.length
+      if (!batch.length) break
+    } while (offset<total)
+    if (createForm.value.siteCode===site) firstLegOptions.value=all
+  } finally { firstLegLoading.value=false }
+}
+async function onFirstLegChange() {
+  createForm.value.lines=[]
+  if (!createForm.value.firstLegId) { poItemOptions.value=[]; return }
+  const selectedId=createForm.value.firstLegId
+  const options=await loadPoItems()
+  if (createForm.value.firstLegId !== selectedId) return
+  createForm.value.lines=options.map(opt => ({...newLine(),purOrderItemId:opt.id,skuId:opt.skuId,skuCode:opt.skuCode,imageUrl:opt.imageUrl,partnerSku:opt.partnerSku || '',qtyReceived:opt.qtyReceived,avail:opt.avail,qtyShipped:opt.avail}))
+  if (!options.length) proxy.$modal.msgWarning('该头程没有可安排的采购明细，请检查采购收货或已建 ASN。')
 }
 // 拉取当前站点已启用、且为 FBN 类型（is_fbn=1 或 warehouse_type=FBN）的仓库，供 ASN 目标仓下拉选择
 function loadWarehouseOptions() {
@@ -290,22 +307,26 @@ function loadWarehouseOptions() {
 function onCreateSiteChange() {
   // 仓库绑定站点，换站点后原选项失效：清空已选仓并重新加载
   createForm.value.warehouseCode = ''
+  createForm.value.firstLegId = null
+  createForm.value.lines = [newLine()]
+  poItemOptions.value = []
   loadWarehouseOptions()
-  loadPoItems()
+  loadFirstLegOptions()
 }
-function handleCreate() {
-  Object.assign(createForm.value, { siteCode: siteFilter.value || null, warehouseCode: '', sourceMode: 'DIRECT_PURCHASE' })
+async function handleCreate(siteOverride) {
+  Object.assign(createForm.value, { siteCode: typeof siteOverride === 'string' ? siteOverride : (siteFilter.value || null), warehouseCode: '', sourceMode: 'DIRECT_PURCHASE', firstLegId: null, platformAsnNr: '' })
   createForm.value.lines = [newLine()]
   poItemOptions.value = []
   createOpen.value = true
   // 默认直发：打开即预加载采购明细与 FBN 仓选项，避免用户再手动触发
-  loadPoItems()
   loadWarehouseOptions()
+  await loadFirstLegOptions()
 }
 function submitCreate() {
   const f = createForm.value
-  if (!f.siteCode || !f.warehouseCode || !f.lines.length) { proxy.$modal.msgWarning('请选择站点/FBN 仓并至少保留一行明细'); return }
+  if (!f.siteCode || !f.lines.length) { proxy.$modal.msgWarning('请选择站点并至少保留一行明细'); return }
   const direct = f.sourceMode === 'DIRECT_PURCHASE'
+  if (direct && !f.firstLegId) { proxy.$modal.msgWarning('请选择已到海外的头程单'); return }
   for (const l of f.lines) {
     if (!(Number(l.qtyShipped) > 0)) { proxy.$modal.msgWarning('发运量需 >0'); return }
     if (direct) {
@@ -317,18 +338,24 @@ function submitCreate() {
   const rid = newRequestId('ASN-C')
   writePending('create', rid)
   const body = {
-    siteCode: f.siteCode, warehouseCode: f.warehouseCode, sourceMode: f.sourceMode, requestId: rid,
+    siteCode: f.siteCode, warehouseCode: undefined, platformAsnNr: f.platformAsnNr || undefined, sourceMode: f.sourceMode, firstLegId: direct ? Number(f.firstLegId) : null, requestId: rid,
     lines: f.lines.map(l => direct
       ? ({ purOrderItemId: Number(l.purOrderItemId), qtyShipped: Number(l.qtyShipped), partnerSku: l.partnerSku || undefined })
       : ({ skuId: Number(l.skuId), batchNo: l.batchNo, qtyShipped: Number(l.qtyShipped), partnerSku: l.partnerSku || undefined }))
   }
   createAsn(body).then(res => {
-    proxy.$modal.msgSuccess('新建成功：' + ((res.data && res.data.asnNo) || ''))
+    proxy.$modal.msgSuccess('ASN 已创建')
     clearPending('create'); createOpen.value = false; getList()
   }).catch(err => proxy.$modal.msgError((err && err.msg) || '新建失败'))
     .finally(() => { submitting.value = false })
 }
 
+async function handleCancel(row) {
+  await proxy.$modal.confirm('取消草稿会释放采购数量，并解除与平台 ASN 的本地关联；不会修改 Noon。确认取消吗？')
+  await cancelAsn(row.asnId)
+  proxy.$modal.msgSuccess('草稿已取消，占用已释放')
+  getList()
+}
 function handleSeal(row) { sealTarget.value = row; sealOpen.value = true }
 function doSeal() {
   submitting.value = true
@@ -346,7 +373,7 @@ function handleReceive(row) {
     const d = res.data || {}
     receiveForm.value.asnId = row.asnId
     receiveForm.value.lines = (d.items || []).map(it => ({
-      asnItemId: it.id, skuId: it.skuId, qtyShipped: it.qtyShipped,
+      asnItemId: it.id, skuId: it.skuId, skuCode: it.skuCode, partnerSku: it.partnerSku, imageUrl: it.imageUrl, qtyShipped: it.qtyShipped,
       qtyReceived: it.qtyShipped, shortEventId: ''
     }))
     receiveOpen.value = true
@@ -375,6 +402,24 @@ function handleDetail(row) {
   getAsn(row.asnId).then(res => { detail.value = res.data; detailOpen.value = true }).catch(() => {})
 }
 
+let openingFromFirstLeg=false
+async function openFromFirstLeg() {
+  if (route.path!=='/noon-inbound/asn' || !route.query.firstLegId || openingFromFirstLeg) return
+  const id=Number(route.query.firstLegId), site=String(route.query.firstLegSite || '')
+  if (!Number.isSafeInteger(id) || id<=0 || !['AE','SA'].includes(site)) { proxy.$modal.msgWarning('头程信息无效'); return }
+  openingFromFirstLeg=true
+  try {
+    siteStore.setSite(site)
+    await handleCreate(site)
+    if (!firstLegOptions.value.some(f => Number(f.id)===id)) { proxy.$modal.msgWarning('头程不存在、未到海外或无访问权限'); return }
+    createForm.value.firstLegId=id
+    await onFirstLegChange()
+    const query={...route.query}; delete query.firstLegId; delete query.firstLegSite
+    await router.replace({path:route.path,query})
+  } finally { openingFromFirstLeg=false }
+}
+watch(() => [route.path,route.query.firstLegId,route.query.firstLegSite],openFromFirstLeg)
+onMounted(openFromFirstLeg)
 getList()
 </script>
 
