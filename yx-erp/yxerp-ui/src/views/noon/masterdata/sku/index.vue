@@ -40,7 +40,7 @@
       <el-table-column label="商品图" align="center" width="100">
         <template #default="scope">
           <el-image v-if="scope.row.imageUrl" :src="scope.row.imageUrl" :preview-src-list="[scope.row.imageUrl]"
-            fit="cover" style="width:56px;height:56px;border-radius:4px">
+            preview-teleported fit="cover" style="width:56px;height:56px;border-radius:4px">
             <template #error><div class="image-empty">暂无图片</div></template>
           </el-image>
           <span v-else class="image-empty">暂无图片</span>
@@ -85,7 +85,7 @@
       <el-table :data="sortRows" v-loading="sortLoading" height="min(65vh, 650px)" row-key="nodeKey" :tree-props="{ children: 'children' }" border>
         <el-table-column label="商品图" width="85" align="center">
           <template #default="scope">
-            <el-image v-if="scope.row.imageUrl" :src="scope.row.imageUrl" :preview-src-list="[scope.row.imageUrl]" fit="cover" style="width:56px;height:56px;border-radius:4px">
+            <el-image v-if="scope.row.imageUrl" :src="scope.row.imageUrl" :preview-src-list="[scope.row.imageUrl]" preview-teleported fit="cover" style="width:56px;height:56px;border-radius:4px">
               <template #error><div class="image-empty">暂无图片</div></template>
             </el-image>
             <div v-else class="image-empty">暂无图片</div>
