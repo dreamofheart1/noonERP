@@ -324,6 +324,26 @@ public class InboundService
         return new PageResult<>(rows, total);
     }
 
+    /** 仓库商品库存：基于台账分页查询，按仓库真实站点授权。 */
+    public PageResult<WarehouseStockRow> warehouseStock(long warehouseId, String keyword, int offset, int limit)
+    {
+        if (warehouseId<=0) throw new IllegalArgumentException("仓库编号无效");
+        InventoryRules.offset(offset);
+        int size=InventoryRules.limit(limit);
+        List<String> sites=jdbc.queryForList("SELECT site_code FROM md_warehouse WHERE id=?",String.class,warehouseId);
+        if(sites.size()!=1) throw new IllegalArgumentException("仓库不存在");
+        String site=guard.requireSite(sites.get(0));
+        String q=keyword==null?"":keyword.trim();
+        if(q.length()>128) throw new IllegalArgumentException("搜索内容过长");
+        String term="%"+q.replace("!","!!").replace("%","!%").replace("_","!_")+"%";
+        String where=" FROM inv_stock_ledger l LEFT JOIN md_sku s ON s.id=l.sku_id WHERE l.warehouse_id=? AND l.site_code=? AND (?='' OR s.sku_code LIKE ? ESCAPE '!' OR s.name_en LIKE ? ESCAPE '!' OR s.name_ar LIKE ? ESCAPE '!')";
+        Object[] args={warehouseId,site,q,term,term,term};
+        Long total=jdbc.queryForObject("SELECT COUNT(*)"+where,Long.class,args);
+        List<WarehouseStockRow> rows=jdbc.query("SELECT l.sku_id,s.sku_code,s.name_en,s.name_ar,s.image_url,l.qty_available,l.qty_in_transit,l.qty_reserved,l.qty_unsellable"+where+" ORDER BY s.sku_code,l.sku_id LIMIT ? OFFSET ?",
+                (rs,i)->new WarehouseStockRow(rs.getLong("sku_id"),rs.getString("sku_code"),rs.getString("name_en"),rs.getString("name_ar"),rs.getString("image_url"),rs.getInt("qty_available"),rs.getInt("qty_in_transit"),rs.getInt("qty_reserved"),rs.getInt("qty_unsellable")),warehouseId,site,q,term,term,term,size,offset);
+        return new PageResult<>(rows,total==null?0:total);
+    }
+
     /** 兼容旧签名：等价于不按仓库筛选。 */
     public PageResult<LedgerRow> listLedger(String siteCode, int offset, int limit)
     {

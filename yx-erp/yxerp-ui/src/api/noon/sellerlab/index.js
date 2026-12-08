@@ -36,6 +36,15 @@ export function listPlatformAsnStatuses(siteCode) {
 export function fetchPlatformAsnDetail(params) {
   return request({ url: BASE + '/asn-link/fetch', method: 'post', params, timeout: 600000 })
 }
+export function receivePlatformAsn(params) {
+  return request({ url: BASE + '/asn-link/receive', method: 'post', params })
+}
+export function getPlatformAsnReceiptCandidates(params) {
+  return request({ url: BASE + '/asn-link/receipt-candidates', method: 'get', params })
+}
+export function approvePlatformAsnReceipt(data) {
+  return request({ url: BASE + '/asn-link/receipt-review/approve', method: 'post', data })
+}
 export function getPlatformAsnDetail(params) {
   return request({ url: BASE + '/asn-link/detail', method: 'get', params })
 }
@@ -54,7 +63,7 @@ export function bindPlatformAsn(data) {
 
 // 期初建议（只读）与确认建账（需显式成本）
 export function genOpeningProposal(query) {
-  return request({ url: BASE + '/opening/proposal', method: 'post', params: query })
+  return request({ url: BASE + '/opening/proposal', method: 'post', params: query, timeout: 60000 })
 }
 export function confirmOpening(query) {
   return request({ url: BASE + '/opening/confirm', method: 'post', params: query })

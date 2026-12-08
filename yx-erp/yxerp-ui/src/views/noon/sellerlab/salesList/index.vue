@@ -72,14 +72,14 @@ function getList() {
 function handleQuery() { queryParams.value.pageNum = 1; getList() }
 function handleSync() {
   if (!dateRange.value || dateRange.value.length !== 2) { proxy.$modal.msgWarning('请选择日期区间'); return }
-  proxy.$modal.confirm('将按约3秒间隔只读拉取官方Sales明细，按(站点,item_nr)幂等更新，不覆盖ERP账目。是否继续？').then(() => {
+  proxy.$modal.confirm('将按约3秒间隔拉取官方Sales明细；有相应权限时，会处理已确认期初后的送达商品并扣减库存。是否继续？').then(() => {
     syncing.value = true
     syncSalesItems({ siteCode: queryParams.value.siteCode, fromDate: dateRange.value[0], toDate: dateRange.value[1], maxPages: maxPages.value })
       .then(res => {
         syncing.value = false
         const r = res.data || {}
         const tail = r.truncated ? '（已达页数上限，可能只同步了部分，可增大拉取页数后继续）' : ''
-        proxy.$modal.msgSuccess(`平台${r.platformRows || 0}条，写入${r.writtenRows || 0}条${tail}`)
+        proxy.$modal.msgSuccess(`平台${r.platformRows || 0}条，写入${r.writtenRows || 0}条，已处理${r.postedRows || 0}条，待核${r.reviewRows || 0}条${tail}`)
         handleQuery()
       }).catch(() => { syncing.value = false })
   }).catch(() => {})

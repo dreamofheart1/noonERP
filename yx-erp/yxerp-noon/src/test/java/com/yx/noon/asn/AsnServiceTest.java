@@ -373,6 +373,55 @@ class AsnServiceTest
     // ------------------------------------------------------ receive：在途转可用 + 短少
 
     @Test
+    void platformGrnReceiptPostsOnceThroughRealLedger() throws Exception {
+        login(1L);
+        long wh=newWarehouse("WH-GRN-SRC","AE","LOCAL",0,"ACTIVE");
+        long fbn=newWarehouse("WH-GRN-FBN","AE","FBN",1,"ACTIVE");
+        long sku=newSku("SKU-GRN","ACTIVE");
+        newBatch(sku,wh,"AE","B:GRN",7,"12.0000",LocalDateTime.of(2026,6,1,9,0));
+        seedLedger(sku,wh,"AE",7);
+        jdbc.update("INSERT INTO md_partner_sku VALUES('AE',?,'P-GRN','noon','ACTIVE')",sku);
+        AsnResult created=service.create(new AsnCreateInput("AE","WH-GRN-FBN",rid(),null,List.of(new AsnCreateLine(sku,"B:GRN",7,"P-GRN"))));
+        service.seal(new AsnSealInput(created.asnId(),rid(),null));
+        jdbc.execute("ALTER TABLE noon_asn_platform ADD status VARCHAR(80)");
+        jdbc.execute("ALTER TABLE noon_asn_platform ADD items_json CLOB");
+        jdbc.execute("ALTER TABLE noon_asn_platform ADD platform_updated_at VARCHAR(80)");
+        String json="{\"declaredSinglePage\":true,\"platformUpdatedAt\":\"v1\",\"declared\":[{\"partner_sku\":\"P-GRN\",\"sku\":\"N1\",\"qty\":7}],\"received\":[{\"partner_sku\":\"P-GRN\",\"sku\":\"N1\",\"qty_received\":5,\"id_partner_asn_received_line\":1,\"reject_reason_code\":null,\"reject_reasons\":[]},{\"partner_sku\":\"P-GRN\",\"sku\":\"N1\",\"qty_received\":2,\"id_partner_asn_received_line\":2,\"reject_reason_code\":\"damaged\",\"reject_reasons\":[\"damaged\"]}]}";
+        jdbc.update("INSERT INTO noon_asn_platform(id,site_code,platform_asn_nr,status,items_json,platform_updated_at) VALUES(1,'AE','N1','ASN_STATUS_INBOUNDED',?,'v1')",json);
+        jdbc.update("INSERT INTO noon_platform_asn_binding VALUES(1,1,?)",created.asnId());
+        var guard=context.getBean(SiteAuthGuard.class);
+        var links=new com.yx.noon.sync.PlatformAsnLinkService(org.mockito.Mockito.mock(com.yx.noon.sync.NoonSellerLabClient.class),jdbc,guard,service);
+        var receipt=new com.yx.noon.sync.PlatformAsnReceiptService(jdbc,guard,links,service);
+        jdbc.execute("CREATE TABLE noon_asn_receipt_review(id BIGINT AUTO_INCREMENT PRIMARY KEY,platform_asn_id BIGINT UNIQUE,site_code VARCHAR,status VARCHAR,snapshot_hash VARCHAR,reason VARCHAR,created_at TIMESTAMP,decision_json CLOB,reviewed_by BIGINT,reviewed_at TIMESTAMP,updated_at TIMESTAMP)");
+        jdbc.update("UPDATE noon_asn_platform SET items_json=? WHERE id=1",json.replace("\"qty_received\":2", "\"qty_received\":10"));
+        assertThrows(IllegalArgumentException.class,()->tx.execute(status->receipt.receive("AE","N1")));
+        assertEquals(0,ledgerAvailable(sku,fbn)); assertEquals(7,ledgerInTransit(sku,fbn));
+
+        String bad=json.replace("\"qty_received\":2", "\"qty_received\":10");
+        String hash=java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bad.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        jdbc.update("INSERT INTO noon_asn_receipt_review(id,platform_asn_id,site_code,status,snapshot_hash) VALUES(1,1,'AE','PENDING',?)",hash);
+        tx.execute(status->{
+            AsnResult reviewed=receipt.receiveReviewed("AE","N1",java.util.Map.of("P-GRN","PLATFORM"));
+            assertFalse(reviewed.replayed()); assertEquals(5,ledgerAvailable(sku,fbn));
+            assertEquals("APPROVED",jdbc.queryForObject("SELECT status FROM noon_asn_receipt_review WHERE id=1",String.class));
+            status.setRollbackOnly(); return null;
+        });
+        assertEquals(0,ledgerAvailable(sku,fbn));
+        jdbc.update("DELETE FROM noon_asn_receipt_review WHERE platform_asn_id=1");
+        jdbc.update("UPDATE noon_asn_platform SET items_json=? WHERE id=1",json);
+        AsnResult result=tx.execute(status->receipt.receive("AE","N1"));
+        assertFalse(result.replayed()); assertEquals(5,ledgerAvailable(sku,fbn)); assertEquals(0,ledgerInTransit(sku,fbn));
+        assertTrue(tx.execute(status->receipt.receive("AE","N1")).replayed());
+        assertEquals(5,ledgerAvailable(sku,fbn)); assertEquals(1,count("inv_stock_move where change_type='ASN_IN'"));
+        jdbc.update("UPDATE noon_asn_platform SET items_json=? WHERE id=1",json.replace("\"qty_received\":5", "\"qty_received\":6"));
+        var reviews=new com.yx.noon.sync.AsnReceiptReviewService(jdbc,guard,links);
+        assertEquals(Boolean.TRUE,tx.execute(status->reviews.assess("AE","N1")));
+        assertEquals("PENDING",jdbc.queryForObject("SELECT status FROM noon_asn_receipt_review WHERE platform_asn_id=1",String.class));
+        assertThrows(IllegalArgumentException.class,()->tx.execute(status->receipt.receive("AE","N1")));
+        assertEquals(5,ledgerAvailable(sku,fbn));
+    }
+
+    @Test
     void receiveConvergesChildLedgerAndRecordsShort()
     {
         login(1L);
@@ -1575,6 +1624,7 @@ class AsnServiceTest
         jdbc.execute("create table noon_platform_asn_binding (platform_asn_id bigint primary key, first_leg_id bigint, asn_id bigint)");
         jdbc.execute("create table noon_asn_manual_number (asn_id bigint primary key,site_code varchar(16),platform_asn_nr varchar(128),unique(site_code,platform_asn_nr))");
         jdbc.execute("create table noon_asn_platform (id bigint primary key, site_code varchar(16), platform_asn_nr varchar(128))");
+        jdbc.execute("create table noon_opening_proposal (site_code varchar(16),partner_sku varchar(128),status varchar(16),snapshot_at timestamp)");
         jdbc.execute("create table md_partner_sku (site_code varchar(16),sku_id bigint,partner_sku varchar(128),business_model varchar(24),status varchar(16))");
         jdbc.execute("create table md_sku (id bigint auto_increment primary key, sku_code varchar(64) not null, "
                 + "name_en varchar(512), image_url varchar(512), status varchar(16) not null default 'ACTIVE', "

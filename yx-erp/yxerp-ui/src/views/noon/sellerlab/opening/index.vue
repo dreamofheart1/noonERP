@@ -2,7 +2,7 @@
   <div class="app-container">
     <el-alert type="warning" :closable="false" show-icon>
       期初与联动：生成建议只读取平台快照、不建账；只有你查看后显式确认并填写真实成本才建期初批次。
-      成本未知不得填 0，未匹配/重叠项只标注不自动抵扣。不可售期初目前只记录数量，成本与后续处理仍待完善。送达扣库存需正式订单与系统事件证据；退货缺平台重新入仓且可售证据时保持待核、不加库存。
+      成本未知不得填 0，未匹配/重叠项只标注不自动抵扣。不可售期初目前只记录数量，成本与后续处理仍待完善。扫描销售时，符合期初和订单条件的送达商品可能扣减库存；退货缺平台重新入仓且可售证据时保持待核、不加库存。
     </el-alert>
 
     <el-tabs v-model="active" style="margin-top:12px">
@@ -15,14 +15,15 @@
           </el-select>
           <el-button @click="bindWarehouse" v-hasPermi="['noon:masterdata:warehouse:save']">绑定站点虚拟仓</el-button>
         </div>
-        <el-form :inline="true">
+        <el-alert type="info" :closable="false" title="按所选日期之前最近一次已同步的平台库存快照建立期初；实际起点以列表中的平台快照时间为准。没有对应历史快照时，不能用当前库存代替。" />
+        <el-form :inline="true" style="margin-top:12px">
           <el-form-item label="站点">
             <el-select v-model="form.siteCode" style="width:100px"><el-option label="AE" value="AE" /><el-option label="SA" value="SA" /></el-select>
           </el-form-item>
           <el-form-item label="建议批次号"><el-input v-model="form.proposalNo" placeholder="如 OPEN-20261124-AE" style="width:200px" /></el-form-item>
           <el-form-item label="Partner SKU"><el-input v-model="form.partnerSku" placeholder="留空查看全部" clearable style="width:180px" /></el-form-item>
           <el-form-item label="截止日期"><el-date-picker v-model="form.asOfDate" type="date" value-format="YYYY-MM-DD" /></el-form-item>
-          <el-form-item><el-button type="primary" icon="Search" @click="gen">生成建议(只读)</el-button></el-form-item>
+          <el-form-item><el-button type="primary" icon="Search" :loading="loading" @click="gen">生成建议(只读)</el-button></el-form-item>
         </el-form>
         <el-table :data="proposals" border v-loading="loading">
           <el-table-column label="Partner SKU" prop="partnerSku" />
@@ -56,10 +57,10 @@
       </el-tab-pane>
 
       <el-tab-pane label="销售送达待核" name="salesLink">
-        <el-button type="primary" icon="Refresh" @click="doRefreshLink" style="margin-bottom:10px">重新扫描待核项</el-button>
+        <el-button type="primary" icon="Refresh" @click="doRefreshLink" style="margin-bottom:10px">扫描销售记录</el-button>
         <el-table :data="links" border>
           <el-table-column label="item_nr" prop="itemNr" width="200" />
-          <el-table-column label="判定" prop="decision" width="170" />
+          <el-table-column label="处理状态" width="170"><template #default="s">{{ { POSTED:'已扣库存', NEEDS_REVIEW:'待核对', NO_ORDER_LINK:'待核对', READY_FOR_FIFO:'待处理', TRACKING:'未送达', STATE_REGRESSION:'状态待核' }[s.row.decision] || s.row.decision }}</template></el-table-column>
           <el-table-column label="说明" prop="note" show-overflow-tooltip />
         </el-table>
       </el-tab-pane>

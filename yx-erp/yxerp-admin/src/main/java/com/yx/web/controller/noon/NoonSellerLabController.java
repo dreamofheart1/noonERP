@@ -4,6 +4,7 @@ import com.yx.framework.security.site.SiteAuthGuard;
 import com.yx.noon.sync.NoonOpeningService;
 import com.yx.noon.sync.FbnWarehouseBindingService;
 import com.yx.noon.sync.NoonSalesLinkService;
+import com.yx.noon.sync.NoonSalesRefreshService;
 import com.yx.noon.sync.NoonSellerLabClient;
 import com.yx.noon.sync.NoonSellerLabSyncResult;
 import com.yx.noon.sync.NoonSellerLabSyncService;
@@ -28,17 +29,19 @@ public class NoonSellerLabController
 {
     private final NoonSellerLabSyncService service;
     private final NoonSalesLinkService salesLinkService;
+    private final NoonSalesRefreshService salesRefreshService;
     private final NoonOpeningService openingService;
     private final SiteAuthGuard guard;
     private final FbnWarehouseBindingService warehouseBinding;
 
     public NoonSellerLabController(NoonSellerLabSyncService service, SiteAuthGuard guard,
                                    NoonSalesLinkService salesLinkService, NoonOpeningService openingService,
-                                   FbnWarehouseBindingService warehouseBinding)
+                                   FbnWarehouseBindingService warehouseBinding, NoonSalesRefreshService salesRefreshService)
     {
         this.service = service;
         this.guard = guard;
         this.salesLinkService = salesLinkService;
+        this.salesRefreshService = salesRefreshService;
         this.openingService = openingService;
         this.warehouseBinding = warehouseBinding;
     }
@@ -58,7 +61,9 @@ public class NoonSellerLabController
                                 @RequestParam(defaultValue = "5") int maxPages)
     {
         guard.requireSite(NoonSellerLabClient.requireSite(siteCode));
-        return AjaxResult.success(service.syncSales(siteCode, fromDate, toDate, maxPages));
+        var sync=service.syncSales(siteCode, fromDate, toDate, maxPages);
+        var links=salesRefreshService.refresh(siteCode);
+        return AjaxResult.success(java.util.Map.of("siteCode",sync.siteCode(),"kind",sync.kind(),"platformRows",sync.platformRows(),"writtenRows",sync.writtenRows(),"truncated",sync.truncated(),"postedRows",links.stream().filter(x->"POSTED".equals(x.decision())).count(),"reviewRows",links.stream().filter(x->"NEEDS_REVIEW".equals(x.decision()) || "NO_ORDER_LINK".equals(x.decision())).count()));
     }
 
     @PreAuthorize("@ss.hasPermi('noon:masterdata:sku:save')")
@@ -177,7 +182,7 @@ public class NoonSellerLabController
     public AjaxResult refreshSalesLink(@RequestParam(defaultValue = "AE") String siteCode)
     {
         guard.requireSite(NoonSellerLabClient.requireSite(siteCode));
-        return AjaxResult.success(salesLinkService.refresh(siteCode));
+        return AjaxResult.success(salesRefreshService.refresh(siteCode));
     }
 
     @PreAuthorize("@ss.hasPermi('noon:masterdata:sku:save')")

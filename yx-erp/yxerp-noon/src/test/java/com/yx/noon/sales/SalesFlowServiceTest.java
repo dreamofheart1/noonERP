@@ -102,6 +102,31 @@ class SalesFlowServiceTest
     // ---------------------------------------------------------------- ① 订单导入
 
     @Test
+    void noonDeliveredItemAfterOpeningCreatesOneUnitAndDeductsOnlyOnce() {
+        jdbc.execute("CREATE TABLE noon_sales_item(site_code VARCHAR,item_nr VARCHAR,status VARCHAR,partner_sku VARCHAR,order_ts TIMESTAMP,delivered_ts TIMESTAMP,fulfillment_model VARCHAR,price_amount DECIMAL(18,4),currency_code VARCHAR)");
+        jdbc.execute("CREATE TABLE noon_sales_link(site_code VARCHAR,item_nr VARCHAR,sal_order_id BIGINT,sal_order_item_id BIGINT,status VARCHAR,synced_at TIMESTAMP)");
+        jdbc.execute("CREATE TABLE noon_sales_time_basis(site_code VARCHAR,item_nr VARCHAR,order_basis VARCHAR,delivered_basis VARCHAR)");
+        jdbc.execute("CREATE TABLE noon_opening_proposal(site_code VARCHAR,partner_sku VARCHAR,status VARCHAR,snapshot_at TIMESTAMP)");
+        jdbc.execute("CREATE TABLE noon_fbn_warehouse_binding(site_code VARCHAR,warehouse_id BIGINT)");
+        jdbc.update("INSERT INTO noon_sales_item VALUES('AE','ITEM-1','delivered','SKU',TIMESTAMP '2026-06-02 00:00:00',TIMESTAMP '2026-06-03 00:00:00','Fulfilled by Noon (FBN)',19.95,'AED')");
+        jdbc.update("INSERT INTO noon_sales_link(site_code,item_nr) VALUES('AE','ITEM-1')");
+        jdbc.update("INSERT INTO noon_sales_time_basis VALUES('AE','ITEM-1','SAMPLE_UTC','SAMPLE_UTC')");
+        jdbc.update("INSERT INTO noon_opening_proposal VALUES('AE','SKU','CONFIRMED',TIMESTAMP '2026-06-01 00:00:00')");
+        jdbc.update("INSERT INTO noon_fbn_warehouse_binding VALUES('AE',?)",WAREHOUSE);
+        seedBatch("AE",WAREHOUSE,5,"12.00","2026-06-01 00:00:00");seedLedger("AE",WAREHOUSE,5);
+        var guard=context.getBean(com.yx.framework.security.site.SiteAuthGuard.class);
+        var importer=new com.yx.noon.sync.NoonSalesAutoOrderService(jdbc,guard,flow);
+        var posting=new com.yx.noon.sync.NoonSalesPostingService(jdbc,guard,flow);
+        var tx=new org.springframework.transaction.support.TransactionTemplate(context.getBean(org.springframework.transaction.PlatformTransactionManager.class));
+        tx.executeWithoutResult(status->importer.create("AE","ITEM-1"));
+        var result=tx.execute(status->posting.post("AE","ITEM-1"));
+        assertFalse(result.replayed());assertEquals(4,jdbc.queryForObject("SELECT qty_available FROM inv_stock_ledger WHERE sku_id=? AND warehouse_id=?",Integer.class,SKU,WAREHOUSE));
+        assertTrue(tx.execute(status->posting.post("AE","ITEM-1")).replayed());
+        assertEquals(4,jdbc.queryForObject("SELECT qty_available FROM inv_stock_ledger WHERE sku_id=? AND warehouse_id=?",Integer.class,SKU,WAREHOUSE));
+        assertEquals(1,count("inv_batch_consumption"));
+    }
+
+    @Test
     void importOrderPostsOrderAndCreatesItemAndEvent()
     {
         SalesResult result = flow.importOrder(order("REQ-0001", "AE", "O-1", 10, "1500.0000", "AED"));

@@ -25,10 +25,12 @@ public class PlatformAsnLinkService {
  /** 平台网络读取先完成，只有完整成功后才更新本地快照；不会改变 ERP 单据。 */
  public Map<String,Object> fetch(String site,String nr){
   Map<String,Object> row=snapshot(site,nr,false);String state=Objects.toString(row.get("status"),"");
-  JsonNode declared=client.readAsnDeclaredItems(site,nr);JsonNode received=null;
+  NoonSellerLabClient.AsnDeclaredRead read=client.readAsnDeclaredWithEvidence(site,nr);
+  JsonNode declared=read.items();JsonNode received=null;
   if("ASN_STATUS_INBOUNDED".equals(state)) received=client.readAsnReceivedItems(site,nr);
   ObjectNode doc=json.createObjectNode();doc.set("declared",declared);
   if(received==null)doc.putNull("received");else doc.set("received",received);
+  doc.put("declaredSinglePage",read.singlePage());
   doc.put("fetchedAt",java.time.OffsetDateTime.now().toString());
   doc.put("platformUpdatedAt",Objects.toString(row.get("platform_updated_at"),""));
   jdbc.update("UPDATE noon_asn_platform SET items_json=? WHERE id=?",doc.toString(),((Number)row.get("id")).longValue());
@@ -40,7 +42,63 @@ public class PlatformAsnLinkService {
   try{if(row.get("items_json")!=null) payload=json.readTree(row.get("items_json").toString());}
   catch(Exception e){throw new IllegalStateException("平台 ASN 快照格式异常，请重新获取明细",e);}
   List<Map<String,Object>> bindings=jdbc.queryForList("SELECT b.first_leg_id,b.asn_id,f.shipment_no,a.asn_no FROM noon_platform_asn_binding b JOIN log_first_leg f ON f.id=b.first_leg_id JOIN log_asn a ON a.id=b.asn_id WHERE b.platform_asn_id=?",id);
-  Map<String,Object> result=new LinkedHashMap<>();result.put("platformAsnNr",nr);result.put("siteCode",site);result.put("status",row.get("status"));result.put("details",payload==null?null:json.convertValue(payload,Object.class));result.put("binding",bindings.isEmpty()?null:bindings.get(0));return result;
+  Map<String,Object> result=new LinkedHashMap<>();result.put("platformAsnNr",nr);result.put("siteCode",site);result.put("status",row.get("status"));result.put("details",payload==null?null:json.convertValue(payload,Object.class));result.put("binding",bindings.isEmpty()?null:bindings.get(0));result.put("receiptAutoEnabled",true);
+  if("ASN_STATUS_INBOUNDED".equals(Objects.toString(row.get("status"),"")) && payload!=null){
+   try {
+    String version=Objects.toString(row.get("platform_updated_at"),"");
+    if(version.isBlank() || !version.equals(payload.path("platformUpdatedAt").asText(""))) throw new IllegalArgumentException("平台快照可能已更新，请重新获取明细");
+    if(!payload.path("declaredSinglePage").asBoolean(false)) throw new IllegalArgumentException("申报明细分页尚未确认，请重新获取或人工核对");
+    List<AsnGrnClassifier.Item> items=AsnGrnClassifier.classify(payload.get("declared"),payload.get("received"));
+    List<String> warnings=items.stream().filter(AsnGrnClassifier.Item::review).map(x->x.partnerSku()+"："+x.note()).toList();
+    result.put("receiptReview",warnings.isEmpty()?Map.of("status","READY","message","收货数量初步核对通过，尚未入库"):Map.of("status","REVIEW","message",String.join("；",warnings)));
+   } catch(IllegalArgumentException e){ result.put("receiptReview",Map.of("status","REVIEW","message",e.getMessage())); }
+  }
+  if(result.containsKey("receiptReview")) {
+   List<Map<String,Object>> reviewStatus=jdbc.queryForList("SELECT status,snapshot_hash,reason FROM noon_asn_receipt_review WHERE platform_asn_id=?",id);
+   String currentHash=AsnReceiptReviewService.sha256(AsnReceiptReviewService.stableEvidence(Objects.toString(row.get("items_json"),"")));
+   if(reviewStatus.size()==1 && currentHash.equals(reviewStatus.get(0).get("snapshot_hash"))) {
+    if("APPROVED".equals(reviewStatus.get(0).get("status")) || "AUTO_POSTED".equals(reviewStatus.get(0).get("status"))) result.put("receiptReview",Map.of("status","APPROVED","message","已按确认数量入库，平台原始明细仍保留"));
+    else if("PENDING".equals(reviewStatus.get(0).get("status"))) result.put("receiptReview",Map.of("status","REVIEW","message",Objects.toString(reviewStatus.get(0).get("reason"),"请核对")));
+   } else if(reviewStatus.size()==1 && ("APPROVED".equals(reviewStatus.get(0).get("status")) || "AUTO_POSTED".equals(reviewStatus.get(0).get("status")))) {
+    result.put("receiptReview",Map.of("status","REVIEW","message","入库后平台明细发生变化，请核对"));
+   }
+  }
+  return result;
+ }
+ /** 展示 GRN 分类候选，不创建库存或写业务记录。 */
+ public List<AsnGrnClassifier.Item> receiptCandidates(String site,String nr){
+  Map<String,Object> row=snapshot(site,nr,false);
+  if(!"ASN_STATUS_INBOUNDED".equals(Objects.toString(row.get("status"),"")))
+   throw new IllegalArgumentException("平台 ASN 尚未完成入仓，暂不可计算可售入库");
+  JsonNode doc;
+  try { doc=json.readTree(Objects.toString(row.get("items_json"),"null")); }
+  catch(Exception e){ throw new IllegalArgumentException("平台明细格式异常，请重新获取",e); }
+  String version=Objects.toString(row.get("platform_updated_at"),"");
+  if(doc==null || version.isBlank() || !version.equals(doc.path("platformUpdatedAt").asText("")))
+   throw new IllegalArgumentException("平台快照可能已更新，请重新获取明细");
+  return AsnGrnClassifier.classify(doc.get("declared"),doc.get("received"));
+ }
+ /** 入账前只读核对绑定和商品明细；不更改任何库存。 */
+ public List<AsnReceiptMatcher.Match> receiptMatches(String site,String nr){return receiptMatchesReviewed(site,nr,null);}
+ public List<AsnReceiptMatcher.Match> receiptMatchesReviewed(String site,String nr,Map<String,String> decisions){
+  Map<String,Object> row=snapshot(site,nr,false);
+  List<AsnGrnClassifier.Item> candidates=receiptCandidates(site,nr);
+  List<Long> ids=jdbc.queryForList("SELECT asn_id FROM noon_platform_asn_binding WHERE platform_asn_id=?",Long.class,((Number)row.get("id")).longValue());
+  if(ids.size()!=1) throw new IllegalArgumentException("请先将平台 ASN 关联到系统 ASN");
+  AsnDetail detail=asn.get(ids.get(0));
+  if(!site.equals(detail.head().siteCode()) || !"SEALED".equals(detail.head().status()))
+   throw new IllegalArgumentException("系统 ASN 尚未发运、已收货或站点不一致，需核对");
+  Declared mapping=declared(row,site);
+  for(AsnItemRow line:detail.items()) {
+   String mapped=mapping.partners().get(line.skuId());
+   if(mapped==null || !mapped.equals(line.partnerSku()))
+    throw new IllegalArgumentException("系统商品与本站平台映射不一致，需核对");
+   List<java.sql.Timestamp> starts=jdbc.queryForList("SELECT MAX(snapshot_at) FROM noon_opening_proposal WHERE site_code=? AND partner_sku=? AND status='CONFIRMED'",java.sql.Timestamp.class,site,mapped);
+   java.sql.Timestamp cutoff=starts.isEmpty()?null:starts.get(0);
+   if(cutoff!=null && (detail.head().sealedAt()==null || !detail.head().sealedAt().isAfter(cutoff.toLocalDateTime())))
+    throw new IllegalArgumentException("该 ASN 在期初时已发运，可能已计入期初，请先核对");
+  }
+  return AsnReceiptMatcher.matchReviewed(candidates,detail.items(),decisions);
  }
  /** 查某头程已关联的系统 ASN，供用户选择已有单据。 */
  public List<Map<String,Object>> candidates(long firstLegId){

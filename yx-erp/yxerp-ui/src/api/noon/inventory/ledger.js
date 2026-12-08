@@ -6,3 +6,7 @@ const BASE = '/noon/inventory/ledger'
 export function listLedger(query) {
   return request({ url: BASE + '/list', method: 'get', params: query })
 }
+
+export function listWarehouseStock(warehouseId, query) {
+  return request({ url: `${BASE.replace('/ledger','')}/warehouse/${warehouseId}/stock`, method: 'get', params: query })
+}

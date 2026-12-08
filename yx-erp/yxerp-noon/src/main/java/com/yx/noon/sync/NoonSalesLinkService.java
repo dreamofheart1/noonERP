@@ -64,7 +64,7 @@ public class NoonSalesLinkService
                 String old = String.valueOf(linked.get(0).get("status"));
                 Object oldDeliveredAt = linked.get(0).get("delivered_at");
                 boolean wasDelivered = oldDeliveredAt != null
-                        || old.contains("DELIVER") || "READY_FOR_FIFO".equals(old) || "NO_ORDER_LINK".equals(old);
+                        || old.contains("DELIVER") || "READY_FOR_FIFO".equals(old) || "NO_ORDER_LINK".equals(old) || "POSTED".equals(old);
                 orderItemId = (Long) linked.get(0).get("sal_order_item_id");
                 orderId = (Long) linked.get(0).get("sal_order_id");
                 if (wasDelivered && !isDelivered(status))
@@ -72,6 +72,12 @@ public class NoonSalesLinkService
                     decision = "STATE_REGRESSION";
                     storedStatus = old; // 保留已送达事实，不回退
                     note = "平台状态倒退，保持已送达事实并标待核，不回退库存";
+                }
+                else if ("POSTED".equals(old))
+                {
+                    decision = "POSTED";
+                    storedStatus = "POSTED";
+                    note = "已送达并扣减库存，不重复处理";
                 }
                 else
                 {

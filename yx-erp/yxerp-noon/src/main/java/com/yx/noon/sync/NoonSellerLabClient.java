@@ -173,7 +173,15 @@ public class NoonSellerLabClient
     public boolean isLastAsnTruncated() { return lastAsnTruncated; }
 
     /** 按平台 ASN 编号只读读取申报商品；分页不完整时拒绝作为完整明细。 */
+    public record AsnDeclaredRead(JsonNode items, boolean singlePage) {}
+
     public JsonNode readAsnDeclaredItems(String siteCode, String asnNr)
+    {
+        return readAsnDeclaredWithEvidence(siteCode, asnNr).items();
+    }
+
+    /** A multi-page result may be shown but is not yet trusted for automatic inventory posting. */
+    public AsnDeclaredRead readAsnDeclaredWithEvidence(String siteCode, String asnNr)
     {
         String site=requireSite(siteCode), nr=requireAsnNr(asnNr);
         api.ensureLoggedIn();
@@ -188,7 +196,9 @@ public class NoonSellerLabClient
             if (!rows.isArray()) throw new IllegalStateException("ASN 申报商品响应结构异常，未保存明细");
             rows.forEach(items::add);
             JsonNode next=root.path("next_token"); token=next.isMissingNode() || next.isNull() ? null : next.asText();
-            if (token==null || token.isBlank()) return items;
+            if ((token==null || token.isBlank()) && root.path("has_more").asBoolean(false))
+                throw new IllegalStateException("ASN 明细声明还有后续数据但缺少分页游标");
+            if (token==null || token.isBlank()) return new AsnDeclaredRead(items, page == 0);
             if (!seen.add(token)) throw new IllegalStateException("ASN 明细分页游标重复，未保存明细");
         }
         throw new IllegalStateException("ASN 明细超过分页上限，未保存不完整数据");
@@ -202,7 +212,7 @@ public class NoonSellerLabClient
         JsonNode root=get("https://fbn-inbound.noon.partners/_vs/sc/sc-inbound-api-partner/grn/processed/lines/"+nr,site);
         JsonNode data=root.path("data");
         if (!data.isArray()) throw new IllegalStateException("ASN 实收明细响应结构异常，未保存明细");
-        if (!root.path("next_token").asText("").isBlank()) throw new IllegalStateException("ASN 实收明细存在未处理的分页，未保存不完整数据");
+        if (!root.path("next_token").asText("").isBlank() || root.path("has_more").asBoolean(false)) throw new IllegalStateException("ASN 实收明细存在未处理的分页，未保存不完整数据");
         return data;
     }
 

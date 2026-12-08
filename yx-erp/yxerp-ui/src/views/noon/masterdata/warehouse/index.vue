@@ -50,8 +50,9 @@
           <el-tag :type="scope.row.status === 'ACTIVE' ? 'success' : 'info'">{{ scope.row.status === 'ACTIVE' ? '启用' : '停用' }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" align="center" class-name="small-padding fixed-width" width="180">
+      <el-table-column label="操作" align="center" class-name="small-padding fixed-width" width="260">
         <template #default="scope">
+          <el-button link type="primary" @click="viewStock(scope.row)" v-hasPermi="['noon:inventory:ledger:list']">查看库存</el-button>
           <el-button link type="primary" icon="Edit" @click="handleUpdate(scope.row)" v-hasPermi="['noon:masterdata:warehouse:save']">修改</el-button>
           <el-button link type="warning" icon="Close" @click="handleStatus(scope.row, 'INACTIVE')" v-if="scope.row.status === 'ACTIVE'" v-hasPermi="['noon:masterdata:warehouse:status']">停用</el-button>
           <el-button link type="primary" icon="Check" @click="handleStatus(scope.row, 'ACTIVE')" v-if="scope.row.status === 'INACTIVE'" v-hasPermi="['noon:masterdata:warehouse:status']">启用</el-button>
@@ -111,9 +112,12 @@
 </template>
 
 <script setup name="Warehouse">
+import { useRouter } from "vue-router"
 import { useSiteScope } from "@/composables/useSiteScope"
 import { listWarehouse, getWarehouse, addWarehouse, updateWarehouse, changeWarehouseStatus } from "@/api/noon/masterdata/warehouse"
 const { proxy } = getCurrentInstance()
+const router = useRouter()
+function viewStock(row) { router.push(`/noon-masterdata/warehouse-stock/${row.id}`) }
 const warehouseList = ref([])
 const open = ref(false)
 const loading = ref(true)

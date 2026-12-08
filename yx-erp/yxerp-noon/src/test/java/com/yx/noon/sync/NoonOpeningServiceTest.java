@@ -94,7 +94,33 @@ class NoonOpeningServiceTest
         assertTrue(rows.get(0).overlapNote().contains("已有 FBN 台账"));
         assertEquals(0, jdbc.queryForObject("select count(*) from inv_batch", Integer.class), "generate 不得建批");
         assertEquals(99, jdbc.queryForObject("select qty_available from inv_stock_ledger", Integer.class), "generate 不得改库存");
-        assertThrows(IllegalArgumentException.class, () -> service.generate("AE", "P1", "2026-11-23"));
+        assertEquals(1, service.generate("AE", "P1", "2026-11-23").size());
+        assertEquals(1, jdbc.queryForObject("select count(*) from noon_opening_proposal where proposal_no='P1'", Integer.class));
+    }
+
+    @Test
+    void retryShowsExistingConfirmedRowsWithoutResettingThem()
+    {
+        service.generate("AE","P-retry","2026-11-23");
+        jdbc.update("UPDATE noon_opening_proposal SET status='CONFIRMED',cost_status='PROVIDED' WHERE proposal_no='P-retry'");
+        var rows=service.generate("AE","P-retry","2026-11-23");
+        assertEquals(1,rows.size());
+        assertEquals("CONFIRMED",rows.get(0).status());
+        assertEquals("PROVIDED",rows.get(0).costStatus());
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM noon_opening_proposal WHERE proposal_no='P-retry'",Integer.class));
+    }
+
+    @Test
+    void duplicateMappingsProduceOneUnconfirmableRowWithoutMultiplyingStock()
+    {
+        jdbc.update("insert into md_sku(id,sku_code) values (2,'SKU-2')");
+        jdbc.update("insert into md_partner_sku(partner_sku,sku_id,site_code,business_model) values ('NM1',2,'AE','noon')");
+        var rows=service.generate("AE","P-ambiguous","2026-11-23");
+        assertEquals(1,rows.size());
+        assertEquals(10,rows.get(0).qtySaleable());
+        assertEquals(2,rows.get(0).qtyNonSaleable());
+        assertTrue(rows.get(0).skuId()==null);
+        assertTrue(rows.get(0).overlapNote().contains("映射存在歧义"));
     }
 
     @Test

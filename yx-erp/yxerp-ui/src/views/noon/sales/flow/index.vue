@@ -22,7 +22,7 @@
         </el-row>
         <el-table v-loading="loading" :data="orderRows" size="small">
           <el-table-column label="ID" prop="id" width="70" />
-          <el-table-column label="订单号" prop="orderNo" min-width="140" />
+          <el-table-column label="订单号 / 系统单号" min-width="180" show-overflow-tooltip><template #default="s">{{ s.row.sourceChannel === 'NOON_SALES_ITEM' ? '系统单 '+s.row.orderNo : s.row.orderNo }}</template></el-table-column>
           <el-table-column label="站点" prop="siteCode" width="60" />
           <el-table-column label="SKU" prop="skuId" width="80" />
           <el-table-column label="数量" prop="qty" width="70" />

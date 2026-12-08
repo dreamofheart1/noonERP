@@ -60,93 +60,99 @@ public class NoonOpeningService
         List<Long> openingBindings = jdbc.queryForList("SELECT b.warehouse_id FROM noon_fbn_warehouse_binding b JOIN md_warehouse w ON w.id=b.warehouse_id AND w.site_code=b.site_code WHERE b.site_code=? AND w.is_fbn=1 AND w.status='ACTIVE'", Long.class, site);
         if (openingBindings.size() != 1) throw new IllegalStateException("请先绑定启用的 FBN 虚拟仓");
         Long openingWarehouse = openingBindings.get(0);
+        // Serialize generation and confirmation for this warehouse, so a timeout retry can reuse the original proposal.
+        jdbc.queryForList("SELECT id FROM md_warehouse WHERE id=? AND site_code=? FOR UPDATE",Long.class,openingWarehouse,site);
         Integer existingProposal = jdbc.queryForObject("SELECT COUNT(*) FROM noon_opening_proposal WHERE proposal_no=? AND site_code=?", Integer.class, proposalNo, site);
         if (existingProposal != null && existingProposal > 0)
-            throw new IllegalArgumentException("该期初建议批次号已使用，请更换批次号，避免覆盖已确认记录");
+            return loadExistingProposal(site, proposalNo, asOfDate, partnerSkuFilter, openingWarehouse);
 
-        // 平台最新 FBN 快照（按 partner_sku 汇总可售/不可售），按 asOfDate 截断
-        String sql = "SELECT f.partner_sku,p.sku_id,"
-                + "SUM(f.saleable) AS saleable,SUM(f.non_saleable) AS non_saleable,MAX(f.captured_at) AS snap "
-                + "FROM noon_fbn_inventory_snapshot f "
-                + "LEFT JOIN md_partner_sku p ON p.partner_sku=f.partner_sku AND p.site_code=f.site_code AND p.business_model='noon' "
-                + "WHERE f.site_code=? AND f.captured_at=(SELECT MAX(f2.captured_at) "
-                + "FROM noon_fbn_sync_run f2 WHERE f2.site_code=? "
-                + "AND (? IS NULL OR DATE(f2.captured_at)<=DATE(?))) "
-                + "AND (? IS NULL OR f.partner_sku=?) "
-                + "GROUP BY f.partner_sku,p.sku_id ORDER BY f.partner_sku";
+        // 汇总先于映射：一个平台商品只形成一行，映射不唯一时保留数量并标记待核。
+        String sql = "SELECT f.partner_sku,pm.sku_id,pm.mapping_count,sm.sku_mapping_count,"
+                + "f.saleable,f.non_saleable,f.snap,l.ledger_rows,l.system_saleable,l.system_non_saleable,"
+                + "l.system_updated_at,l.other_ledger_rows,l.transit_rows,COALESCE(s.sold_count,0) sold_count "
+                + "FROM (SELECT partner_sku,SUM(saleable) saleable,SUM(non_saleable) non_saleable,MAX(captured_at) snap "
+                + "FROM noon_fbn_inventory_snapshot WHERE site_code=? AND captured_at=(SELECT MAX(captured_at) FROM noon_fbn_sync_run WHERE site_code=? AND DATE(captured_at)<=DATE(?)) "
+                + "AND (? IS NULL OR partner_sku=?) GROUP BY partner_sku) f "
+                + "LEFT JOIN (SELECT partner_sku,CASE WHEN COUNT(*)=1 THEN MIN(sku_id) ELSE NULL END sku_id,COUNT(*) mapping_count "
+                + "FROM md_partner_sku WHERE site_code=? AND business_model='noon' GROUP BY partner_sku) pm ON pm.partner_sku=f.partner_sku "
+                + "LEFT JOIN (SELECT sku_id,COUNT(*) sku_mapping_count FROM md_partner_sku WHERE site_code=? AND business_model='noon' GROUP BY sku_id) sm ON sm.sku_id=pm.sku_id "
+                + "LEFT JOIN (SELECT x.sku_id,COUNT(CASE WHEN x.warehouse_id=? THEN 1 END) ledger_rows,"
+                + "SUM(CASE WHEN x.warehouse_id=? THEN x.qty_available ELSE 0 END) system_saleable,"
+                + "SUM(CASE WHEN x.warehouse_id=? THEN x.qty_unsellable ELSE 0 END) system_non_saleable,"
+                + "MAX(CASE WHEN x.warehouse_id=? THEN x.updated_at ELSE NULL END) system_updated_at,"
+                + "COUNT(CASE WHEN x.warehouse_id<>? THEN 1 END) other_ledger_rows,"
+                + "COUNT(CASE WHEN x.qty_in_transit>0 THEN 1 END) transit_rows "
+                + "FROM inv_stock_ledger x JOIN md_warehouse w ON w.id=x.warehouse_id AND w.site_code=x.site_code AND w.is_fbn=1 WHERE x.site_code=? GROUP BY x.sku_id) l ON l.sku_id=pm.sku_id "
+                + "LEFT JOIN (SELECT i.sku_id,COUNT(*) sold_count FROM noon_sales_link z JOIN sal_order_item i ON i.id=z.sal_order_item_id WHERE z.site_code=? GROUP BY i.sku_id) s ON s.sku_id=pm.sku_id ORDER BY f.partner_sku";
         String skuFilter = partnerSkuFilter == null || partnerSkuFilter.isBlank() ? null : partnerSkuFilter.trim();
-        List<Map<String, Object>> rows = jdbc.queryForList(sql, site, site, asOfDate, asOfDate, skuFilter, skuFilter);
-        List<OpeningProposalRow> out = new ArrayList<>();
-        for (Map<String, Object> r : rows)
-        {
-            String partnerSku = (String) r.get("partner_sku");
-            Long skuId = (Long) r.get("sku_id");
-            int saleable = ((Number) r.get("saleable")).intValue();
-            int nonSaleable = ((Number) r.get("non_saleable")).intValue();
-            Object snapObj = r.get("snap");
-            Timestamp snap = snapObj instanceof Timestamp t ? t
-                    : snapObj instanceof java.time.LocalDateTime l ? Timestamp.valueOf(l) : null;
-            if (snap == null) throw new IllegalStateException("平台快照缺少有效时间，不能生成期初建议");
-            List<Timestamp> starts = jdbc.queryForList("SELECT db_started_at FROM noon_fbn_sync_run WHERE site_code=? AND captured_at=?", Timestamp.class, site, snap);
-            if (starts.size() != 1 || starts.get(0) == null) throw new IllegalStateException("平台快照缺少数据库开始时间，不能安全对账");
-            Timestamp snapshotDbStartedAt = starts.get(0);
-
-            // 待核项：已有 FBN 台账、已销售明细、在途 ASN，均只标注不抵扣
-            List<String> notes = new ArrayList<>();
-            int ledgerRows = skuId == null ? 0 : jdbc.queryForObject(
-                    "SELECT COUNT(*) FROM inv_stock_ledger l JOIN md_warehouse w ON w.id=l.warehouse_id "
-                            + "WHERE l.sku_id=? AND l.site_code=? AND w.site_code=? AND w.is_fbn=1 AND w.id=?",
-                    Integer.class, skuId, site, site, openingWarehouse);
-            Integer systemSaleable = null, systemNonSaleable = null;
-            Timestamp systemUpdatedAt = null;
-            if (ledgerRows > 0)
-            {
-                Map<String, Object> totals = jdbc.queryForMap(
-                        "SELECT SUM(l.qty_available) AS saleable, SUM(l.qty_unsellable) AS non_saleable, MAX(l.updated_at) AS updated_at "
-                                + "FROM inv_stock_ledger l JOIN md_warehouse w ON w.id=l.warehouse_id "
-                                + "WHERE l.sku_id=? AND l.site_code=? AND w.site_code=? AND w.is_fbn=1 AND w.id=?",
-                        skuId, site, site, openingWarehouse);
-                systemSaleable = ((Number) totals.get("saleable")).intValue();
-                systemNonSaleable = ((Number) totals.get("non_saleable")).intValue();
-                Object updated = totals.get("updated_at");
-                systemUpdatedAt = updated instanceof Timestamp t ? t : updated instanceof LocalDateTime l ? Timestamp.valueOf(l) : null;
-                if (systemUpdatedAt == null || !systemUpdatedAt.before(snapshotDbStartedAt)) notes.add("ERP 库存在平台同步开始后变化或时间缺失，须重新同步核对");
-                notes.add("已有 FBN 台账记录 " + ledgerRows + " 仓，需核实是否重复旧货");
+        List<Map<String,Object>> rows=jdbc.queryForList(sql,site,site,asOfDate,skuFilter,skuFilter,site,site,
+                openingWarehouse,openingWarehouse,openingWarehouse,openingWarehouse,openingWarehouse,site,site);
+        List<OpeningProposalRow> out=new ArrayList<>();
+        Timestamp snapshotDbStartedAt=null;
+        for(Map<String,Object> r:rows) {
+            String partnerSku=(String)r.get("partner_sku");
+            Long skuId=r.get("sku_id") instanceof Number v ? v.longValue() : null;
+            int saleable=((Number)r.get("saleable")).intValue(), nonSaleable=((Number)r.get("non_saleable")).intValue();
+            Object snapObj=r.get("snap");
+            Timestamp snap=snapObj instanceof Timestamp t?t:snapObj instanceof LocalDateTime l?Timestamp.valueOf(l):null;
+            if(snap==null) throw new IllegalStateException("平台快照缺少有效时间，不能生成期初建议");
+            if(snapshotDbStartedAt==null) {
+                List<Timestamp> starts=jdbc.queryForList("SELECT db_started_at FROM noon_fbn_sync_run WHERE site_code=? AND captured_at=?",Timestamp.class,site,snap);
+                if(starts.size()!=1 || starts.get(0)==null) throw new IllegalStateException("平台快照缺少数据库开始时间，不能安全对账");
+                snapshotDbStartedAt=starts.get(0);
             }
-            int otherLedgerRows = skuId == null ? 0 : jdbc.queryForObject(
-                    "SELECT COUNT(*) FROM inv_stock_ledger l JOIN md_warehouse w ON w.id=l.warehouse_id "
-                            + "WHERE l.sku_id=? AND l.site_code=? AND w.site_code=? AND w.is_fbn=1 AND w.id<>?",
-                    Integer.class, skuId, site, site, openingWarehouse);
-            if (otherLedgerRows > 0) notes.add("其他 FBN 仓有库存记录，需核对是否重复旧货");
-            int sold = skuId == null ? 0 : jdbc.queryForObject(
-                    "SELECT COUNT(*) FROM noon_sales_link l JOIN sal_order_item i ON i.id=l.sal_order_item_id "
-                            + "WHERE i.sku_id=? AND l.site_code=?", Integer.class, skuId, site);
-            if (sold > 0) notes.add("已关联销售明细 " + sold + " 条，需核实是否已含于快照");
-            int transit = skuId == null ? 0 : jdbc.queryForObject(
-                    "SELECT COUNT(*) FROM inv_stock_ledger l JOIN md_warehouse w ON w.id=l.warehouse_id "
-                            + "WHERE l.sku_id=? AND l.site_code=? AND w.site_code=? AND w.is_fbn=1 AND l.qty_in_transit>0",
-                    Integer.class, skuId, site, site);
-            if (transit > 0) notes.add("存在 FBN 在途 " + transit + " 仓，需核实起点时点");
-            if (skuId == null) notes.add("未匹配系统 SKU，不可比较也不可建账");
-            else
-            {
-                int platformMappings = jdbc.queryForObject("SELECT COUNT(*) FROM md_partner_sku WHERE site_code=? AND business_model='noon' AND partner_sku=?", Integer.class, site, partnerSku);
-                int skuMappings = jdbc.queryForObject("SELECT COUNT(*) FROM md_partner_sku WHERE site_code=? AND business_model='noon' AND sku_id=?", Integer.class, site, skuId);
-                if (platformMappings != 1 || skuMappings != 1) notes.add("商品映射存在歧义，不可直接建账");
+            List<String> notes=new ArrayList<>();
+            int ledgerRows=r.get("ledger_rows") instanceof Number v?v.intValue():0;
+            Integer systemSaleable=ledgerRows==0?null:((Number)r.get("system_saleable")).intValue();
+            Integer systemNonSaleable=ledgerRows==0?null:((Number)r.get("system_non_saleable")).intValue();
+            Object updated=r.get("system_updated_at");
+            Timestamp systemUpdatedAt=updated instanceof Timestamp t?t:updated instanceof LocalDateTime l?Timestamp.valueOf(l):null;
+            if(ledgerRows>0) {
+                if(systemUpdatedAt==null || !systemUpdatedAt.before(snapshotDbStartedAt)) notes.add("ERP 库存在平台同步开始后变化或时间缺失，须重新同步核对");
+                notes.add("已有 FBN 台账记录 "+ledgerRows+" 仓，需核实是否重复旧货");
             }
-            if (notes.isEmpty()) notes.add("未发现明显重叠，仍需人工确认");
-
-            OpeningProposalRow row = new OpeningProposalRow(proposalNo, site, partnerSku, skuId,
-                    saleable, nonSaleable, systemSaleable, systemNonSaleable, systemUpdatedAt, snapshotDbStartedAt, snap, String.join("；", notes), "UNKNOWN", "PENDING");
-            // 建议只落建议表；同键幂等，不覆盖用户已确认/拒绝的行
-            jdbc.update("INSERT INTO noon_opening_proposal"
-                            + "(proposal_no,site_code,partner_sku,sku_id,warehouse_id,qty_saleable,qty_non_saleable,snapshot_at,overlap_note,cost_status,status,source) "
-                            + "VALUES(?,?,?,?,?,?,?,?,?,?,'PENDING','NOON_SELLERLAB')",
-                    proposalNo, site, partnerSku, skuId, openingWarehouse, saleable, nonSaleable, snap,
-                    row.overlapNote(), "UNKNOWN");
-            out.add(row);
+            if(r.get("other_ledger_rows") instanceof Number n && n.intValue()>0) notes.add("其他 FBN 仓有库存记录，需核对是否重复旧货");
+            int sold=((Number)r.get("sold_count")).intValue();
+            if(sold>0) notes.add("已关联销售明细 "+sold+" 条，需核实是否已含于快照");
+            if(r.get("transit_rows") instanceof Number n && n.intValue()>0) notes.add("存在 FBN 在途 "+n.intValue()+" 仓，需核实起点时点");
+            int mappingCount=r.get("mapping_count") instanceof Number n?n.intValue():0;
+            int skuMappingCount=r.get("sku_mapping_count") instanceof Number n?n.intValue():0;
+            if(mappingCount>1) notes.add("商品映射存在歧义，不可直接建账");
+            else if(skuId==null) notes.add("未匹配系统 SKU，不可比较也不可建账");
+            else if(skuMappingCount!=1) notes.add("商品映射存在歧义，不可直接建账");
+            if(notes.isEmpty()) notes.add("未发现明显重叠，仍需人工确认");
+            out.add(new OpeningProposalRow(proposalNo,site,partnerSku,skuId,saleable,nonSaleable,systemSaleable,systemNonSaleable,systemUpdatedAt,snapshotDbStartedAt,snap,String.join("；",notes),"UNKNOWN","PENDING"));
         }
+        jdbc.batchUpdate("INSERT INTO noon_opening_proposal(proposal_no,site_code,partner_sku,sku_id,warehouse_id,qty_saleable,qty_non_saleable,snapshot_at,overlap_note,cost_status,status,source) VALUES(?,?,?,?,?,?,?,?,?,?,'PENDING','NOON_SELLERLAB')",out,out.size()==0?1:out.size(),(ps,row)->{
+            ps.setString(1,row.proposalNo());ps.setString(2,row.siteCode());ps.setString(3,row.partnerSku());
+            if(row.skuId()==null)ps.setNull(4,java.sql.Types.BIGINT);else ps.setLong(4,row.skuId());
+            ps.setLong(5,openingWarehouse);ps.setInt(6,row.qtySaleable());ps.setInt(7,row.qtyNonSaleable());ps.setTimestamp(8,row.snapshotAt());ps.setString(9,row.overlapNote());ps.setString(10,"UNKNOWN");
+        });
         return out;
+    }
+
+    /** 读取已经生成的清单；不会覆盖已确认的记录或重复建账。 */
+    private List<OpeningProposalRow> loadExistingProposal(String site,String proposalNo,String asOfDate,String partnerSkuFilter,long warehouseId)
+    {
+        List<Timestamp> selected=jdbc.queryForList("SELECT MAX(captured_at) FROM noon_fbn_sync_run WHERE site_code=? AND DATE(captured_at)<=DATE(?)",Timestamp.class,site,asOfDate);
+        Timestamp snapshot=selected.isEmpty()?null:selected.get(0);
+        List<Map<String,Object>> heads=jdbc.queryForList("SELECT DISTINCT snapshot_at,warehouse_id FROM noon_opening_proposal WHERE proposal_no=? AND site_code=?",proposalNo,site);
+        if(snapshot==null || heads.size()!=1 || !snapshot.equals(toTimestamp(heads.get(0).get("snapshot_at"))) || !(heads.get(0).get("warehouse_id") instanceof Number w) || w.longValue()!=warehouseId)
+            throw new IllegalArgumentException("该批次已用于其他库存快照或仓库，请换一个批次号");
+        String filter=partnerSkuFilter==null || partnerSkuFilter.isBlank()?null:partnerSkuFilter.trim();
+        return jdbc.query("SELECT p.partner_sku,p.sku_id,p.qty_saleable,p.qty_non_saleable,p.snapshot_at,p.overlap_note,p.cost_status,p.status,"
+                + "l.qty_available,l.qty_unsellable,l.updated_at,r.db_started_at FROM noon_opening_proposal p "
+                + "LEFT JOIN inv_stock_ledger l ON l.sku_id=p.sku_id AND l.warehouse_id=p.warehouse_id AND l.site_code=p.site_code "
+                + "LEFT JOIN noon_fbn_sync_run r ON r.site_code=p.site_code AND r.captured_at=p.snapshot_at "
+                + "WHERE p.site_code=? AND p.proposal_no=? AND (? IS NULL OR p.partner_sku=?) ORDER BY p.partner_sku",
+                (rs,i)->new OpeningProposalRow(proposalNo,site,rs.getString("partner_sku"),rs.getObject("sku_id",Long.class),
+                        rs.getInt("qty_saleable"),rs.getInt("qty_non_saleable"),rs.getObject("qty_available",Integer.class),rs.getObject("qty_unsellable",Integer.class),
+                        rs.getTimestamp("updated_at"),rs.getTimestamp("db_started_at"),rs.getTimestamp("snapshot_at"),rs.getString("overlap_note"),rs.getString("cost_status"),rs.getString("status")),
+                site,proposalNo,filter,filter);
+    }
+    private static Timestamp toTimestamp(Object value)
+    {
+        return value instanceof Timestamp t?t:value instanceof LocalDateTime l?Timestamp.valueOf(l):null;
     }
 
     /** 截止日前下单、截止时未记录送达的候选明细；当前状态不能证明历史状态。 */

@@ -1,7 +1,11 @@
 package com.yx.web.controller.noon;
 import com.yx.common.core.domain.AjaxResult;
+import com.yx.noon.sync.PlatformAsnFetchService;
 import com.yx.noon.sync.PlatformAsnBindInput;
 import com.yx.noon.sync.PlatformAsnLinkService;
+import com.yx.noon.sync.PlatformAsnReceiptService;
+import com.yx.noon.sync.AsnReceiptReviewService;
+import com.yx.noon.sync.PlatformAsnReviewInput;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
@@ -9,11 +13,27 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/noon/sellerlab/asn-link")
 public class PlatformAsnLinkController {
  private final PlatformAsnLinkService service;
- public PlatformAsnLinkController(PlatformAsnLinkService service){this.service=service;}
+ private final PlatformAsnReceiptService receipt;
+ private final AsnReceiptReviewService reviews;
+ private final PlatformAsnFetchService fetcher;
+ public PlatformAsnLinkController(PlatformAsnLinkService service,PlatformAsnReceiptService receipt,AsnReceiptReviewService reviews,PlatformAsnFetchService fetcher){this.service=service;this.receipt=receipt;this.reviews=reviews;this.fetcher=fetcher;}
  @PreAuthorize("@ss.hasPermi('noon:inventory:asn:list')")
  @GetMapping("/detail") public AjaxResult detail(@RequestParam String siteCode,@RequestParam String platformAsnNr){return AjaxResult.success(service.detail(siteCode,platformAsnNr));}
+ @PreAuthorize("@ss.hasPermi('noon:inventory:asn:list')")
+ @GetMapping("/receipt-candidates") public AjaxResult receiptCandidates(@RequestParam String siteCode,@RequestParam String platformAsnNr){return AjaxResult.success(service.receiptCandidates(siteCode,platformAsnNr));}
+ @PreAuthorize("@ss.hasPermi('noon:inventory:asn:list')")
+ @GetMapping("/receipt-matches") public AjaxResult receiptMatches(@RequestParam String siteCode,@RequestParam String platformAsnNr){return AjaxResult.success(service.receiptMatches(siteCode,platformAsnNr));}
+ @PreAuthorize("@ss.hasPermi('noon:inventory:asn:receive')")
+ @PostMapping("/receive") public AjaxResult receive(@RequestParam String siteCode,@RequestParam String platformAsnNr){return AjaxResult.success(receipt.receive(siteCode,platformAsnNr));}
+ @PreAuthorize("@ss.hasPermi('noon:inventory:asn:receive')")
+ @PostMapping("/receipt-review/approve") public AjaxResult approve(@RequestBody PlatformAsnReviewInput input){
+  if(input==null) throw new IllegalArgumentException("审核请求不能为空");
+  return AjaxResult.success(receipt.receiveReviewed(input.siteCode(),input.platformAsnNr(),input.decisions()));
+ }
+ @PreAuthorize("@ss.hasPermi('noon:inventory:asn:list')")
+ @GetMapping("/receipt-reviews") public AjaxResult reviews(){return AjaxResult.success(reviews.pending());}
  @PreAuthorize("@ss.hasPermi('noon:inventory:asn:create')")
- @PostMapping("/fetch") public AjaxResult fetch(@RequestParam String siteCode,@RequestParam String platformAsnNr){return AjaxResult.success(service.fetch(siteCode,platformAsnNr));}
+ @PostMapping("/fetch") public AjaxResult fetch(@RequestParam String siteCode,@RequestParam String platformAsnNr){return AjaxResult.success(fetcher.fetch(siteCode,platformAsnNr));}
  @PreAuthorize("@ss.hasPermi('noon:inventory:asn:create')")
  @GetMapping("/candidates") public AjaxResult candidates(@RequestParam long firstLegId){return AjaxResult.success(service.candidates(firstLegId));}
  @PreAuthorize("@ss.hasPermi('noon:inventory:asn:create')")

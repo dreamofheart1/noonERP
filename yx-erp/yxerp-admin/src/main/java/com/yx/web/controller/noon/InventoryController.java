@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.yx.common.core.domain.AjaxResult;
@@ -80,6 +81,14 @@ public class InventoryController
     {
         PageResult<LedgerRow> page = service.listLedger(siteCode, warehouseId, offset, Math.min(Math.max(limit, 1), 200));
         return AjaxResult.success(page);
+    }
+
+    @PreAuthorize("@ss.hasPermi('noon:inventory:ledger:list')")
+    @GetMapping("/warehouse/{warehouseId}/stock")
+    public AjaxResult warehouseStock(@PathVariable long warehouseId, @RequestParam(required=false) String keyword,
+            @RequestParam(defaultValue="0") int offset, @RequestParam(defaultValue="20") int limit)
+    {
+        return AjaxResult.success(service.warehouseStock(warehouseId,keyword,offset,Math.min(Math.max(limit,1),200)));
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

@@ -6,10 +6,14 @@
         <span class="notice-title">通知公告</span>
         <span class="notice-mark-all" @click="markAllRead">全部已读</span>
       </div>
+      <div v-for="review in asnReviews" :key="'asn-'+review.id" class="notice-item" @click="openAsnReview(review)">
+        <el-tag size="small" type="warning" class="notice-tag">待核</el-tag>
+        <span class="notice-item-title">{{ review.site_code }} · ASN {{ review.platform_asn_nr }} 入仓数量待核对</span>
+      </div>
       <div v-if="noticeLoading" class="notice-loading">
         <el-icon class="is-loading"><Loading /></el-icon> 加载中...
       </div>
-      <div v-else-if="noticeList.length === 0" class="notice-empty">
+      <div v-else-if="noticeList.length === 0 && asnReviews.length === 0" class="notice-empty">
         <el-icon style="font-size:24px;display:block;margin-bottom:6px;"><Postcard /></el-icon>
         暂无公告
       </div>
@@ -27,7 +31,7 @@
       <template #reference>
         <div class="right-menu-item hover-effect notice-trigger" @mouseenter="onNoticeEnter" @mouseleave="onNoticeLeave">
           <svg-icon icon-class="bell" />
-          <span v-if="unreadCount > 0" class="notice-badge">{{ unreadCount }}</span>
+          <span v-if="unreadCount + asnReviews.length > 0" class="notice-badge">{{ unreadCount + asnReviews.length }}</span>
         </div>
       </template>
     </el-popover>
@@ -53,6 +57,21 @@
 
 <script setup>
 import { listNoticeTop, markNoticeRead, markNoticeReadAll, getNotice } from '@/api/system/notice'
+import { getToken } from '@/utils/auth'
+import useUserStore from '@/store/modules/user'
+import { useRouter } from 'vue-router'
+const router=useRouter(), userStore=useUserStore(), asnReviews=ref([])
+async function loadAsnReviews() {
+  if (!userStore.permissions?.some(p => p === '*:*:*' || p === 'noon:inventory:asn:list')) return
+  try {
+    const res=await fetch(`${import.meta.env.VITE_APP_BASE_API}/noon/sellerlab/asn-link/receipt-reviews`, {headers:{Authorization:`Bearer ${getToken()}`}})
+    if (res.ok) { const data=await res.json(); if (data.code===200) asnReviews.value=data.data || [] }
+  } catch (_) { /* 后端升级期间不影响已有通知 */ }
+}
+function openAsnReview(item) {
+  noticeVisible.value=false
+  router.push({path:'/noon-official/asn-list',query:{siteCode:item.site_code,asnNr:item.platform_asn_nr}})
+}
 
 const noticePopover = ref(null)
 const noticeList = ref([])
@@ -78,10 +97,11 @@ function loadNoticeTop() {
   })
 }
 
-onMounted(() => loadNoticeTop())
+onMounted(() => { loadNoticeTop(); loadAsnReviews() })
 
 // 鼠标移入铃铛区域
 function onNoticeEnter() {
+  loadAsnReviews()
   clearTimeout(noticeLeaveTimer.value)
   noticeVisible.value = true
   nextTick(() => {
