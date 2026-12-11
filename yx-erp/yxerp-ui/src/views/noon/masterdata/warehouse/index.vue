@@ -151,7 +151,6 @@ async function previewHistory() {
   const site=form.value.siteCode
   try {const res=await previewNoonHistory(site);if(open.value && form.value.siteCode===site && createKind.value==='noon' && openingMode.value==='zero')preview.value=res.data} finally {previewLoading.value=false}
 }
-watch(() => [form.value.siteCode, openingMode.value, createKind.value], () => { preview.value=null })
 const data = reactive({
   form: {},
   queryParams: { pageNum: 1, limit: 10,
@@ -168,6 +167,7 @@ const data = reactive({
   }
 })
 const { queryParams, form, rules } = toRefs(data)
+watch(() => [form.value.siteCode, openingMode.value, createKind.value], () => { preview.value=null })
 const { siteFilter, siteLabel, siteOptions } = useSiteScope(() => {
   queryParams.value.siteCode = siteFilter.value || null
   queryParams.value.pageNum = 1
