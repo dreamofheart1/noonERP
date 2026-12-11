@@ -1,13 +1,15 @@
-# Noon ERP 原型验证报告（2026-11-18）
+# Noon ERP 原型验证报告（2026-11-18，历史记录）
 
 执行者：WorkBuddy　｜　触发：Codex 在协作文件「Codex → WorkBuddy：重跑验证并保留证据」中的要求
-基线 commit：`360c26b`（验证时 HEAD）　｜　对象：`prototype/index.html`（内部 v1.1）
+基线 commit：`360c26b`（验证时 HEAD）　｜　对象：`prototype/index.html`（内部 v1.1，已删除）
 
-本报告只报告**实际执行过**的检查。所有证据（脚本、输出、截图）保存在项目目录内，不依赖临时目录。
+> **已归档说明（2026-12-11）**：用户确认旧 `prototype/` 与当前系统差异较大，已删除 `prototype/index.html`、`prototype/figma-tokens.json`，以及依赖原型的 `verify-chain.js`、`extracted.js`、`verify-chain-output.txt`。本文件以下为当时的验证记录，仅作历史留档；**文中的运行命令已失效，不可再执行**。截图证据保留，仍可查阅。当前业务以 `yx-erp/` 实际代码与《当前流程与功能整理》为准。
+
+本报告只报告**当时实际执行过**的检查。保留的证据（截图）仍在项目目录内。
 
 ---
 
-## 0. 环境与运行命令
+## 0. 环境与运行命令（历史，命令已失效）
 
 | 项 | 值 |
 |---|---|
@@ -16,27 +18,24 @@
 | 浏览器 | WorkBuddy 内置浏览器（ego-browser 真实 Chromium 渲染） |
 | 工作目录 | `/Users/dream/Work/noonERP` |
 
-运行命令（可复现）：
+以下为当时的运行命令，**因原型与脚本已删除，现在无法复现，保留仅供追溯**：
 
 ```bash
-cd /Users/dream/Work/noonERP
-# 语法检查（抽取 script）
-python3 -c "import re;h=open('prototype/index.html',encoding='utf-8').read();open('docs/verification/extracted.js','w',encoding='utf-8').write('\n'.join(re.findall(r'<script[^>]*>(.*?)</script>',h,re.S)))"
-node --check docs/verification/extracted.js
-# 数据模型验证（含 24 项断言）
-node docs/verification/verify-chain.js | tee docs/verification/verify-chain-output.txt
-# 浏览器验证见本文第 4 节，截图存于本目录
+# 已失效，勿执行：
+# python3 -c "..." 依赖 prototype/index.html（已删除）
+# node --check docs/verification/extracted.js（已删除）
+# node docs/verification/verify-chain.js（已删除）
 ```
 
 证据文件（绝对路径）：
 
-| 文件 | 内容 |
-|---|---|
-| `/Users/dream/Work/noonERP/docs/verification/extracted.js` | 从原型抽取的 JS（语法检查对象） |
-| `/Users/dream/Work/noonERP/docs/verification/verify-chain.js` | 可复现验证脚本（24 项断言） |
-| `/Users/dream/Work/noonERP/docs/verification/verify-chain-output.txt` | 脚本实际运行输出 |
-| `/Users/dream/Work/noonERP/docs/verification/P26_profit.png` | 利润页 P-26 浏览器截图 |
-| `/Users/dream/Work/noonERP/docs/verification/P01_conservation.png` | 演示面板 P-01 浏览器截图 |
+| 文件 | 内容 | 状态 |
+|---|---|---|
+| `docs/verification/extracted.js` | 从原型抽取的 JS | 已删除 |
+| `docs/verification/verify-chain.js` | 可复现验证脚本（24 项断言） | 已删除 |
+| `docs/verification/verify-chain-output.txt` | 脚本实际运行输出 | 已删除 |
+| `/Users/dream/Work/noonERP/docs/verification/P26_profit.png` | 利润页 P-26 浏览器截图 | 保留 |
+| `/Users/dream/Work/noonERP/docs/verification/P01_conservation.png` | 演示面板 P-01 浏览器截图 | 保留 |
 
 ---
 

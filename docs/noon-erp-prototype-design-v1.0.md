@@ -1,5 +1,7 @@
 # Noon ERP · 系统原型设计说明书 v1.2
 
+> **历史文档说明（2026-12-11）**：原文提到的 `prototype/index.html`、`prototype/figma-tokens.json` 旧原型已按用户决定删除（与当前系统差异较大）。本说明书及其中对原型页面、Token、能力矩阵的引用仅作历史设计留档，不再对应可运行文件；当前实现以 `yx-erp/` 代码与《当前流程与功能整理》为准。
+
 > 配套 PRD：`docs/noon-erp-prd-v1.0.md`（v1.0.3 基线）
 > 配套 DDL：`docs/noon-erp-schema-v0.4.sql`（45 表 + 4 视图，Codex 评审 6 项修订）
 > 配套可点击原型：`prototype/index.html`（36 页全覆盖，可直接评审）

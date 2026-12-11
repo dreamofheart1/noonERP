@@ -151,7 +151,6 @@
 <script setup name="Index">
 import { listOrder } from '@/api/noon/purchasing/order'
 import { listSupplier } from '@/api/noon/purchasing/supplier'
-import { listOrders, listReturns } from '@/api/noon/sales/salesFlow'
 import useSiteStore from '@/store/modules/site'
 import useUserStore from '@/store/modules/user'
 
@@ -172,11 +171,10 @@ const today = new Date().toLocaleDateString('zh-CN', {
 })
 
 // 单据计数：仅展示真实 list 接口返回的 total；无权限/失败时显示占位而非模拟数字
+// 订单退货菜单组已移除，首页不再展示销售订单/退货单计数卡片（详见协作记录 2026-12-11）
 const countKpis = reactive([
   { key: 'purchase', label: '采购单', unit: '单', perm: 'noon:purchasing:order:list', source: '来源：采购单 list 接口 total', path: '/noon-purchasing/order', value: null, noPerm: false, failed: false },
-  { key: 'supplier', label: '供应商', unit: '家', perm: 'noon:purchasing:supplier:list', source: '来源：供应商 list 接口 total', path: '/noon-purchasing/supplier', value: null, noPerm: false, failed: false },
-  { key: 'saleOrder', label: '销售订单', unit: '单', perm: 'noon:sales:order:list', source: '来源：销售订单 list 接口 total', path: '/noon-sales/order', value: null, noPerm: false, failed: false },
-  { key: 'returnOrder', label: '退货单', unit: '单', perm: 'noon:sales:return:list', source: '来源：退货单 list 接口 total', path: '/noon-sales/return', value: null, noPerm: false, failed: false }
+  { key: 'supplier', label: '供应商', unit: '家', perm: 'noon:purchasing:supplier:list', source: '来源：供应商 list 接口 total', path: '/noon-purchasing/supplier', value: null, noPerm: false, failed: false }
 ])
 
 const pendingKpis = [
@@ -188,9 +186,7 @@ const pendingKpis = [
 
 const listApis = {
   purchase: listOrder,
-  supplier: listSupplier,
-  saleOrder: listOrders,
-  returnOrder: listReturns
+  supplier: listSupplier
 }
 
 function hasPerm(perm) {
@@ -234,10 +230,10 @@ function go(path) {
 // 业务闭环：仅指向已注册的、真实存在的路由；未实现环节不跳转
 const flowSteps = [
   { name: '主数据 / 映射', desc: 'SKU · 供应商 · 站点映射', path: '/noon-masterdata/partner-sku' },
-  { name: '采购', desc: '采购单与报价', path: '/noon-purchasing/order' },
+  { name: '采购', desc: '采购单管理', path: '/noon-purchasing/order' },
   { name: 'FIFO 批次', desc: '批次成本与台账', path: '/noon-inventory/batch' },
   { name: 'ASN 入 FBN', desc: '入仓与收货', path: '/noon-inbound/asn' },
-  { name: '订单 / 退货', desc: '销售订单与退货处置', path: '/noon-sales/order' },
+  { name: '销售明细', desc: 'Noon Sales 官方明细', path: '/noon-official/sales-list' },
   { name: 'SKU 利润 L1+L2', desc: '利润计算与重算', path: '', tag: '未实现' },
   { name: '补货建议', desc: '销量驱动补货', path: '', tag: '规划中' }
 ]

@@ -37,23 +37,8 @@ INSERT INTO sys_menu (menu_id, menu_name, parent_id, order_num, path, component,
 SELECT 3113, '供应商启停', 3110, 3, '', NULL, '', '', 1, 0, 'F', '0', '0', 'noon:purchasing:supplier:status', '', 'admin', NOW(), '', NULL, ''
 WHERE NOT EXISTS (SELECT 1 FROM sys_menu WHERE menu_id = 3113);
 
--- SKU 报价管理
-INSERT INTO sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query, route_name,
-                      is_frame, is_cache, menu_type, visible, status, perms, icon,
-                      create_by, create_time, update_by, update_time, remark)
-SELECT 3120, 'SKU 报价', 3100, 2, 'quotation', 'noon/purchasing/quotation/index', '', '', 1, 0, 'C', '0', '0',
-       'noon:purchasing:quotation:list', 'money', 'admin', NOW(), '', NULL, 'md_sku_supplier 历史价管理'
-WHERE NOT EXISTS (SELECT 1 FROM sys_menu WHERE menu_id = 3120);
-INSERT INTO sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query, route_name,
-                      is_frame, is_cache, menu_type, visible, status, perms, icon,
-                      create_by, create_time, update_by, update_time, remark)
-SELECT 3121, '报价新增', 3120, 1, '', NULL, '', '', 1, 0, 'F', '0', '0', 'noon:purchasing:quotation:add', '', 'admin', NOW(), '', NULL, ''
-WHERE NOT EXISTS (SELECT 1 FROM sys_menu WHERE menu_id = 3121);
-INSERT INTO sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query, route_name,
-                      is_frame, is_cache, menu_type, visible, status, perms, icon,
-                      create_by, create_time, update_by, update_time, remark)
-SELECT 3122, '报价修改', 3120, 2, '', NULL, '', '', 1, 0, 'F', '0', '0', 'noon:purchasing:quotation:edit', '', 'admin', NOW(), '', NULL, ''
-WHERE NOT EXISTS (SELECT 1 FROM sys_menu WHERE menu_id = 3122);
+-- SKU 报价菜单入口已移除（2026-12-11）：原 3120/3121/3122 菜单与按钮不再初始化。
+-- 报价后台服务、md_sku_supplier 历史价数据与权限点保留，供历史采购价与采购成本核算使用。
 
 -- 采购单管理
 INSERT INTO sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query, route_name,
@@ -100,5 +85,5 @@ WHERE NOT EXISTS (SELECT 1 FROM sys_menu WHERE menu_id = 3140);
 -- 超级管理员角色（role_id=1）授予全部新增菜单
 INSERT INTO sys_role_menu(role_id, menu_id)
 SELECT 1, menu_id FROM sys_menu WHERE menu_id IN
-  (3100,3110,3111,3112,3113,3120,3121,3122,3130,3131,3132,3133,3134,3135,3140)
+  (3100,3110,3111,3112,3113,3130,3131,3132,3133,3134,3135,3140)
   AND NOT EXISTS (SELECT 1 FROM sys_role_menu rm WHERE rm.role_id = 1 AND rm.menu_id = sys_menu.menu_id);

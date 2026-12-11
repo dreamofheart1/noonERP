@@ -168,15 +168,14 @@
                 <el-input-number v-model="scope.row.fxRate" :min="0" :precision="4" :step="0.01" controls-position="right" style="width:100%" :disabled="scope.row.currency === 'CNY'" />
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="140" align="center">
+            <el-table-column label="操作" width="90" align="center">
               <template #default="scope">
-                <el-button link type="success" @click="fillPrice(scope.$index)">带价</el-button>
                 <el-button link type="danger" icon="Delete" @click="removeItem(scope.$index)">删除</el-button>
               </template>
             </el-table-column>
           </el-table>
           <el-button type="primary" plain icon="Plus" size="mini" style="margin-top:8px" @click="addItem">添加明细</el-button>
-          <div style="color:#909399;font-size:12px;margin-top:6px">商品来自「商品与基础资料 → SKU 管理」；选中后自动带出 SKU 编码与名称。成本口径 = Σ(单价 × 汇率)，CNY 汇率固定为 1；"带价"需已选供应商及有效报价。</div>
+          <div style="color:#909399;font-size:12px;margin-top:6px">商品来自「商品与基础资料 → SKU 管理」；选中后自动带出 SKU 编码与名称。单价与币种由用户手工录入，成本口径 = Σ(单价 × 汇率)，CNY 汇率固定为 1。</div>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -268,7 +267,6 @@ import { useSiteScope } from "@/composables/useSiteScope"
 import { deleteDraftOrder, listOrder, getOrder, addOrder, updateOrder, confirmOrder, closeOrder } from "@/api/noon/purchasing/order"
 import { listSupplier } from "@/api/noon/purchasing/supplier"
 import { listSku, getSku } from "@/api/noon/masterdata/sku"
-import { getEffectiveQuotation } from "@/api/noon/purchasing/quotation"
 import { useRoute, useRouter } from "vue-router"
 import { receiveGoods, getReceiptResult } from "@/api/noon/purchasing/receipt"
 const { proxy } = getCurrentInstance()
@@ -338,12 +336,6 @@ const sourceMap = {
 function statusInfo(s) { return statusMap[s] || { label: s || '-', type: 'info' } }
 function sourceLabel(s) { return sourceMap[s] || s || '-' }
 function newItem() { return { skuId: null, skuCode: null, skuName: null, qtyOrdered: 1, unitPrice: null, currency: 'CNY', fxRate: 1 } }
-function todayStr() {
-  const d = new Date()
-  const m = String(d.getMonth() + 1).padStart(2, '0')
-  const day = String(d.getDate()).padStart(2, '0')
-  return d.getFullYear() + '-' + m + '-' + day
-}
 const data = reactive({
   form: {},
   queryParams: { pageNum: 1, limit: 10,
@@ -490,21 +482,6 @@ function onCurrencyChange(val) {
   form.value.items.forEach(it => {
     it.currency = val
     if (val === 'CNY') it.fxRate = 1
-  })
-}
-function fillPrice(index) {
-  const item = form.value.items[index]
-  if (!item.skuId) { proxy.$modal.msgWarning("请先选择系统内商品"); return }
-  if (!form.value.supplierId) { proxy.$modal.msgWarning("供应商为空，无法带价；请手工录入单价"); return }
-  getEffectiveQuotation({ skuId: item.skuId, supplierId: form.value.supplierId, at: todayStr() }).then(res => {
-    const q = res && res.data
-    if (!q) {
-      proxy.$modal.msgWarning("未找到该 SKU 与供应商组合的当天有效报价，请手工填写单价")
-      return
-    }
-    if (q.unitPrice != null) item.unitPrice = Number(q.unitPrice)
-    if (q.currency) item.currency = q.currency
-    if (q.currency === 'CNY') item.fxRate = 1
   })
 }
 function handleQuery() { queryParams.value.pageNum = 1; getList() }
