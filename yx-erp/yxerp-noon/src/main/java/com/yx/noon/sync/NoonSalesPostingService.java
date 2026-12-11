@@ -34,7 +34,7 @@ public class NoonSalesPostingService {
   if(orderTime==null || deliveredTime==null || !orderTime.after(cutoff) || !deliveredTime.after(cutoff)) throw new IllegalArgumentException("期初之前或跨期订单需要核对，不能重复扣减");
   var mapping=jdbc.queryForList("SELECT DISTINCT sku_id FROM md_partner_sku WHERE site_code=? AND partner_sku=? AND business_model='noon' AND status='ACTIVE'",Long.class,site,row.get("partner_sku"));
   if(mapping.size()!=1 || mapping.get(0)!=sku) throw new IllegalArgumentException("销售商品映射不唯一或与订单不一致，待核对");
-  var warehouses=jdbc.queryForList("SELECT warehouse_id FROM noon_fbn_warehouse_binding WHERE site_code=?",Long.class,site);
+  var warehouses=jdbc.queryForList("SELECT noon_warehouse_id FROM noon_fbn_ledger_binding WHERE site_code=?",Long.class,site);
   if(warehouses.size()!=1) throw new IllegalArgumentException("站点虚拟仓未绑定，待核对");
   String requestId="NSALE_"+digest(site+"\\0"+itemNr);
   SalesResult result=sales.deliverOrder(new DeliverInput(requestId,site,itemId,1,warehouses.get(0)));

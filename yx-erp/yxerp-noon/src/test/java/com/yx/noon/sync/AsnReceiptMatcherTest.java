@@ -28,4 +28,9 @@ class AsnReceiptMatcherTest {
         assertThrows(IllegalArgumentException.class,()->AsnReceiptMatcher.matchReviewed(List.of(grn(7,8,0,true)),List.of(line(1,"SKU_1",7)),java.util.Map.of("SKU_1","PLATFORM")));
     }
 
+    @Test void independentPlatformReceiptCanMatchAnAlreadyReceivedSystemAsn() {
+        var received = new AsnItemRow(1L, 9L, "SKU_1", "batch", 7, 7, 0, 4L, "child", "OPEN", 1);
+        assertEquals(5, AsnReceiptMatcher.matchIndependent(List.of(grn(7, 5, 2, false)), List.of(received), null).get(0).received());
+        assertThrows(IllegalArgumentException.class, () -> AsnReceiptMatcher.match(List.of(grn(7, 5, 2, false)), List.of(received)));
+    }
 }

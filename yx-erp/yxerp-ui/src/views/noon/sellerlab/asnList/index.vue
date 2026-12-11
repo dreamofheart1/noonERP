@@ -19,10 +19,13 @@
         <el-button type="primary" icon="Search" @click="handleQuery">查询</el-button>
         <el-button type="warning" icon="RefreshRight" :loading="syncing" @click="handleSync"
                    v-hasPermi="['noon:masterdata:sku:save']">从Noon拉取</el-button>
+        <el-button icon="RefreshRight" :loading="batchFetching" :disabled="!selectedRows.length" @click="fetchSelected" v-hasPermi="['noon:inventory:asn:create']">批量获取明细</el-button>
       </el-form-item>
     </el-form>
+    <el-alert v-if="batchMessage" :title="batchMessage" type="info" :closable="false" show-icon style="margin-bottom:12px" />
 
-    <el-table v-loading="loading" :data="rows" border>
+    <el-table v-loading="loading" :data="rows" border @selection-change="selectedRows = $event">
+      <el-table-column type="selection" width="50" />
       <el-table-column label="平台ASN编号" prop="platformAsnNr" width="190" show-overflow-tooltip />
       <el-table-column label="ERP内部ASN" min-width="170" align="center">
         <template #default="s">{{ s.row.erpAsnNo || '未关联' }}</template>
@@ -30,6 +33,7 @@
       <el-table-column label="关联头程" prop="firstLegNo" min-width="180" show-overflow-tooltip />
       <el-table-column label="站点" prop="siteCode" width="70" align="center" />
       <el-table-column label="状态" width="160" show-overflow-tooltip><template #default="s">{{ statusLabel(s.row.status) }}</template></el-table-column>
+      <el-table-column label="商品明细" width="110" align="center"><template #default="s"><el-tag :type="s.row.detailsFetched ? 'success' : 'info'">{{ s.row.detailsFetched ? '已获取' : '未获取' }}</el-tag></template></el-table-column>
       <el-table-column label="目的仓" prop="dstWarehouseCode" width="150" show-overflow-tooltip />
       <el-table-column label="预期数" prop="expectedQty" align="center" />
       <el-table-column label="已收" prop="qtyReceived" align="center" />
@@ -41,7 +45,7 @@
                 @pagination="getList" />
     <el-dialog title="平台 ASN 明细与关联" v-model="detailOpen" width="min(1500px, 95vw)" append-to-body>
       <div v-if="selected">站点：{{ selected.siteCode }}　平台 ASN：{{ selected.platformAsnNr }}　状态：{{ statusLabel(selected.status) }}</div>
-      <div style="margin:12px 0"><el-button type="primary" plain :loading="fetching" v-hasPermi="['noon:inventory:asn:create']" @click="refreshDetail">从 Noon 获取最新明细</el-button><span class="text-muted" style="margin-left:10px">{{ detail?.receiptAutoEnabled ? '按约 3 秒间隔读取；符合条件的已关联单会自动入库，异常记录待核。' : '按约 3 秒间隔读取；当前版本不会自动入库。' }}</span></div>
+      <div style="margin:12px 0"><el-button type="primary" plain :loading="fetching" v-hasPermi="['noon:inventory:asn:create']" @click="refreshDetail">从 Noon 获取最新明细</el-button><span class="text-muted" style="margin-left:10px">按约 3 秒间隔读取；只保存明细，不会自动入库。</span></div>
       <div v-if="!detail?.details?.declared" class="text-muted">尚未获取完整商品明细，请先点击上方按钮。</div>
       <template v-else>
         <el-alert v-if="detail.receiptReview" :type="detail.receiptReview.status === 'REVIEW' ? 'warning' : 'info'" :closable="false" show-icon style="margin:12px 0" :title="detail.receiptReview.status === 'REVIEW' ? '入仓数量待核对' : '入仓数量核对'" :description="detail.receiptReview.message" />
@@ -55,7 +59,7 @@
           <el-table-column label="拒收数量" width="100"><template #default="s">{{ s.row.rejected == null ? '未取得' : s.row.rejected }}</template></el-table-column>
           <el-table-column label="拒收信息" prop="reasons" min-width="140" show-overflow-tooltip />
         </el-table>
-        <p class="text-muted">明细获取时间：{{ detail.details.fetchedAt || '未知' }}。实收未取得不代表零；{{ detail.receiptAutoEnabled ? '符合条件时获取明细会自动入库。' : '当前版本不会自动入库。' }}</p>
+        <p class="text-muted">明细获取时间：{{ detail.details.fetchedAt || '未知' }}。实收未取得不代表零；获取明细不会自动入库。</p>
         <div v-if="detail.binding">已关联头程 {{ detail.binding.shipment_no }}，系统 ASN {{ detail.binding.asn_no }}。
           <el-button v-if="detail.receiptReview?.status === 'REVIEW'" v-hasPermi="['noon:inventory:asn:receive']" type="warning" plain style="margin-left:12px" @click="loadReview">审核入库数量</el-button>
         </div>
@@ -98,6 +102,21 @@ const rows = ref([])
 const total = ref(0)
 const loading = ref(true)
 const syncing = ref(false)
+const selectedRows=ref([]), batchFetching=ref(false), batchMessage=ref('')
+async function fetchSelected() {
+ const selected=selectedRows.value.map(row=>({siteCode:row.siteCode,platformAsnNr:row.platformAsnNr}))
+ if(!selected.length)return
+ try { await proxy.$modal.confirm(`获取选中的 ${selected.length} 张 ASN 明细？已获取的会更新；不会入库。获取时请保持页面打开。`) } catch(e) { return }
+ batchFetching.value=true;let done=0,failed=0
+ try {
+  for(const row of selected) {
+   batchMessage.value=`正在获取 ${done+failed+1}/${selected.length}，成功 ${done}，失败 ${failed}；请保持页面打开`
+   try { await fetchPlatformAsnDetail(row);done++ } catch(e) {failed++}
+  }
+  batchMessage.value=`获取结束：成功 ${done}，失败 ${failed}；未执行入库`
+  getList()
+ } finally {batchFetching.value=false}
+}
 const maxPages = ref(20)
 const queryParams = ref({ pageNum: 1, limit: 50, siteCode: 'AE', status: '' })
 const statuses=ref([])
@@ -181,10 +200,8 @@ async function refreshDetail() {
   fetching.value=true; bindingPreview.value=[]
   try {
     const res=await fetchPlatformAsnDetail({siteCode:selected.value.siteCode,platformAsnNr:selected.value.platformAsnNr}); detail.value=res.data
-    if (detail.value?.receiptAction==='RECEIVED') proxy.$modal.msgSuccess('平台明细已读取，正常实收已入库')
-    else if (detail.value?.receiptAction==='ALREADY_RECEIVED') proxy.$modal.msgSuccess('平台明细已读取，库存未重复入账')
-    else if (detail.value?.receiptAction==='PENDING') proxy.$modal.msgWarning(`明细已读取，尚未入库：${detail.value.receiptActionMessage || '请核对'}`)
-    else proxy.$modal.msgSuccess('平台明细已读取，未自动入库')
+    proxy.$modal.msgSuccess('平台明细已读取，未自动入库')
+    getList()
   }
   finally { fetching.value=false }
 }

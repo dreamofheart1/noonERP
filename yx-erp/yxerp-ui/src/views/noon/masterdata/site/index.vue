@@ -7,6 +7,7 @@
           <el-select v-model="queryParams.siteCode" placeholder="请选择站点编码" clearable style="width:200px">
           <el-option label="AE 阿联酋" value="AE" />
           <el-option label="SA 沙特" value="SA" />
+          <el-option label="EG 埃及（仓库测试）" value="EG" />
           </el-select>
         </el-form-item>
         <el-form-item label="所属店铺" prop="storeId">
@@ -36,7 +37,7 @@
       <el-table-column type="selection" width="55" align="center" />
       <el-table-column label="ID" align="center" prop="id" width="80" />
       <el-table-column label="站点编码" align="center" prop="siteCode">
-        <template #default="scope">{{ { AE:'AE 阿联酋', SA:'SA 沙特' }[scope.row.siteCode] || scope.row.siteCode }}</template>
+        <template #default="scope">{{ { AE:'AE 阿联酋', SA:'SA 沙特', EG:'EG 埃及（测试）' }[scope.row.siteCode] || scope.row.siteCode }}</template>
       </el-table-column>
       <el-table-column label="所属店铺" align="center" show-overflow-tooltip><template #default="scope">{{ storeName(scope.row.storeId) }}</template></el-table-column>
       <el-table-column label="国家" align="center" prop="country" show-overflow-tooltip />
@@ -48,8 +49,9 @@
           <el-tag :type="scope.row.status === 'ACTIVE' ? 'success' : 'info'">{{ scope.row.status === 'ACTIVE' ? '启用' : '停用' }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" align="center" class-name="small-padding fixed-width" width="180">
+      <el-table-column label="操作" align="center" class-name="small-padding fixed-width" width="230">
         <template #default="scope">
+          <el-button v-if="scope.row.siteCode === 'EG'" link type="danger" @click="handleDelete(scope.row)" v-hasPermi="['noon:masterdata:site:status']">删除测试站点</el-button>
           <el-button link type="primary" icon="Edit" @click="handleUpdate(scope.row)" v-hasPermi="['noon:masterdata:site:save']">修改</el-button>
           <el-button link type="warning" icon="Close" @click="handleStatus(scope.row, 'INACTIVE')" v-if="scope.row.status === 'ACTIVE'" v-hasPermi="['noon:masterdata:site:status']">停用</el-button>
           <el-button link type="primary" icon="Check" @click="handleStatus(scope.row, 'ACTIVE')" v-if="scope.row.status === 'INACTIVE'" v-hasPermi="['noon:masterdata:site:status']">启用</el-button>
@@ -63,6 +65,7 @@
         <el-select v-model="form.siteCode" placeholder="请选择站点编码" style="width:100%">
           <el-option label="AE 阿联酋" value="AE" />
           <el-option label="SA 沙特" value="SA" />
+          <el-option label="EG 埃及（仓库测试）" value="EG" />
         </el-select>
       </el-form-item>
       <el-form-item label="所属店铺" prop="storeId">
@@ -101,7 +104,7 @@
 
 <script setup name="Site">
 import { listStore } from "@/api/noon/masterdata/store"
-import { listSite, getSite, addSite, updateSite, changeSiteStatus } from "@/api/noon/masterdata/site"
+import { listSite, getSite, addSite, updateSite, changeSiteStatus, deleteTestSite } from "@/api/noon/masterdata/site"
 const { proxy } = getCurrentInstance()
 const siteList = ref([])
 const stores = ref([])
@@ -180,6 +183,7 @@ function submitForm() {
 function handleStatus(row, status) {
   changeSiteStatus(row.id, status).then(() => { proxy.$modal.msgSuccess("操作成功"); getList() })
 }
+function handleDelete(row) { proxy.$modal.confirm('删除埃及测试站点及其两座空系统仓？').then(() => deleteTestSite(row.id)).then(() => { proxy.$modal.msgSuccess('已删除'); getList() }).catch(() => {}) }
 function handleDisable() { const id = ids.value[0]; if (id) changeSiteStatus(id, 'INACTIVE').then(() => { proxy.$modal.msgSuccess("已停用"); getList() }) }
 function handleEnable() { const id = ids.value[0]; if (id) changeSiteStatus(id, 'ACTIVE').then(() => { proxy.$modal.msgSuccess("已启用"); getList() }) }
 loadStores().catch(() => proxy.$modal.msgWarning("店铺列表加载失败"))

@@ -190,6 +190,43 @@ public class WarehouseService
         audit.record(ENTITY, id, "STATUS", existing, find(id));
     }
 
+    /** 普通仓库无业务引用时允许删除；站点绑定的两座系统仓始终保留。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void delete(long id) {
+        WarehouseRow warehouse=lockExisting(id);
+        guard.requireSite(warehouse.siteCode());
+        Integer system=jdbc.queryForObject("SELECT COUNT(*) FROM noon_fbn_ledger_binding WHERE system_warehouse_id=? OR noon_warehouse_id=?",Integer.class,id,id);
+        if(system!=null && system>0) throw new IllegalArgumentException("站点系统仓不能删除");
+        Boolean referenced=jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<Boolean>) connection -> {
+            var meta=connection.getMetaData();
+            String quote=meta.getIdentifierQuoteString();
+            if(quote==null || quote.isBlank()) quote="";
+            try(var tables=meta.getTables(connection.getCatalog(),connection.getSchema(),"%",new String[]{"TABLE"})) {
+                while(tables.next()) {
+                    String table=tables.getString("TABLE_NAME"),schema=tables.getString("TABLE_SCHEM");
+                    if("md_warehouse".equalsIgnoreCase(table)) continue;
+                    try(var cols=meta.getColumns(connection.getCatalog(),schema,table,"%")) {
+                        while(cols.next()) {
+                            String col=cols.getString("COLUMN_NAME"), normalized=col.toLowerCase(java.util.Locale.ROOT);
+                            boolean code=normalized.equals("warehouse_code") || normalized.equals("dst_warehouse_code");
+                            boolean idCol=normalized.equals("warehouse_id") || normalized.endsWith("_warehouse_id");
+                            if(!code && !idCol) continue;
+                            String qt=quote+table.replace(quote,quote+quote)+quote, qc=quote+col.replace(quote,quote+quote)+quote;
+                            try(var p=connection.prepareStatement("SELECT COUNT(*) FROM "+qt+" WHERE "+qc+"=?")) {
+                                if(code) p.setString(1,warehouse.warehouseCode()); else p.setLong(1,id);
+                                try(var rs=p.executeQuery()) { if(rs.next() && rs.getLong(1)>0) return true; }
+                            }
+                        }
+                    }
+                }
+            }
+            return false;
+        });
+        if(Boolean.TRUE.equals(referenced)) throw new IllegalArgumentException("仓库存在库存或业务记录，不能删除");
+        if(jdbc.update("DELETE FROM md_warehouse WHERE id=?",id)!=1) throw new IllegalStateException("删除仓库失败");
+        audit.record(ENTITY,id,"DELETE",warehouse,null);
+    }
+
     private WarehouseRow find(long id)
     {
         List<WarehouseRow> rows = jdbc.query("SELECT " + COLUMNS + " FROM md_warehouse WHERE id=?", MAPPER, id);

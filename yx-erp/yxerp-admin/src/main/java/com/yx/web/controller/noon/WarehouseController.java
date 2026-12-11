@@ -60,6 +60,10 @@ public class WarehouseController
         return AjaxResult.success();
     }
 
+    @PreAuthorize("@ss.hasPermi('noon:masterdata:warehouse:status')")
+    @PostMapping("/{id}/delete")
+    public AjaxResult delete(@PathVariable long id) { service.delete(id); return AjaxResult.success(); }
+
     @ExceptionHandler(IllegalArgumentException.class)
     public AjaxResult invalidInput(IllegalArgumentException e) { return AjaxResult.error(400, e.getMessage()); }
 

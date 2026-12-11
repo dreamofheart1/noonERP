@@ -91,6 +91,13 @@ public class InventoryController
         return AjaxResult.success(service.warehouseStock(warehouseId,keyword,offset,Math.min(Math.max(limit,1),200)));
     }
 
+    @PreAuthorize("@ss.hasPermi('noon:inventory:ledger:list')")
+    @GetMapping("/warehouse/{warehouseId}/opening-sources")
+    public AjaxResult warehouseOpeningSources(@PathVariable long warehouseId)
+    {
+        return AjaxResult.success(service.warehouseOpeningSources(warehouseId));
+    }
+
     @ExceptionHandler(IllegalArgumentException.class)
     public AjaxResult invalidInput(IllegalArgumentException e) { return AjaxResult.error(400, e.getMessage()); }
 

@@ -51,6 +51,8 @@ class NoonOpeningServiceTest
         jdbc.execute("create table md_warehouse (id bigint auto_increment primary key, warehouse_code varchar(64), site_code varchar(16), warehouse_name varchar(256), is_fbn int default 0, status varchar(16) default 'ACTIVE')");
         jdbc.execute("create table inv_batch (id bigint auto_increment primary key, batch_no varchar(64) not null, sku_id bigint, warehouse_id bigint, site_code varchar(16), received_at timestamp(3), qty_in int, qty_remaining int, unit_cost decimal(18,4), currency char(3), fx_rate decimal(18,8), source_type varchar(24), status varchar(16))");
         jdbc.execute("create table noon_fbn_warehouse_binding(site_code varchar(8) primary key, warehouse_id bigint, created_by varchar(128))");
+        jdbc.execute("create table noon_fbn_ledger_binding(site_code varchar(8) primary key, system_warehouse_id bigint, noon_warehouse_id bigint)");
+        jdbc.update("insert into noon_fbn_ledger_binding values ('AE',999,1)");
         jdbc.execute("create table inv_stock_ledger (id bigint auto_increment primary key, sku_id bigint, warehouse_id bigint, site_code varchar(16), qty_available int default 0, qty_unsellable int default 0, qty_in_transit int default 0, updated_at timestamp default '2026-11-19 00:00:00')");
         jdbc.execute("create table noon_fbn_sync_run(site_code varchar(8), captured_at timestamp(3), db_started_at timestamp(3), row_count int, unique(site_code,captured_at))");
         jdbc.execute("create table noon_fbn_inventory_snapshot (id bigint auto_increment primary key, site_code varchar(8), partner_sku varchar(128), sku varchar(128), warehouse_code varchar(128), saleable int, non_saleable int, qty int, captured_at timestamp(3), source varchar(32), synced_at timestamp(3))");
@@ -159,12 +161,29 @@ class NoonOpeningServiceTest
     }
 
     @Test
+    void batchConfirmationRollsBackWhenOneItemFails() {
+        service.generate("AE","P-batch","2026-11-23");
+        var items=java.util.List.of(new OpeningConfirmItem("NM1",null,null,10,0,null),new OpeningConfirmItem("MISSING",null,null,1,0,null));
+        assertThrows(IllegalStateException.class,()->service.confirmLines("AE","P-batch","admin",items));
+        assertEquals(0,jdbc.queryForObject("select count(*) from inv_batch",Integer.class));
+        assertEquals("PENDING",jdbc.queryForObject("select status from noon_opening_proposal where proposal_no='P-batch'",String.class));
+    }
+
+    @Test
+    void openingCanBeConfirmedWithoutCost() {
+        service.generate("AE", "P-unknown", "2026-11-23");
+        assertEquals(1,service.confirmLine("AE","P-unknown","NM1","admin",null,null,10,0,null));
+        assertEquals(10,jdbc.queryForObject("select qty_available from inv_stock_ledger",Integer.class));
+        org.junit.jupiter.api.Assertions.assertNull(jdbc.queryForObject("select unit_cost from inv_batch",BigDecimal.class));
+        assertEquals("UNKNOWN",jdbc.queryForObject("select cost_status from noon_opening_proposal where proposal_no='P-unknown'",String.class));
+    }
+
+    @Test
     void confirmedLineAddsOnlyReviewedDifferenceAndCannotRepeat()
     {
         jdbc.update("insert into inv_stock_ledger(sku_id,warehouse_id,site_code,qty_available,qty_unsellable) values (1,1,'AE',3,1)");
         OpeningProposalRow row = service.generate("AE", "P-line", "2026-11-23").get(0);
         assertEquals(3, row.systemSaleable());
-        assertThrows(IllegalArgumentException.class, () -> service.confirmLine("AE", "P-line", "NM1", "admin", 3, 1, 10, 2, null));
         assertEquals(1, service.confirmLine("AE", "P-line", "NM1", "admin", 3, 1, 10, 2, new BigDecimal("12.5")));
         assertEquals(10, jdbc.queryForObject("select qty_available from inv_stock_ledger", Integer.class));
         assertEquals(2, jdbc.queryForObject("select qty_unsellable from inv_stock_ledger", Integer.class));
@@ -243,6 +262,7 @@ class NoonOpeningServiceTest
     }
 
     @Configuration
+    @org.springframework.transaction.annotation.EnableTransactionManagement
     static class TestConfig
     {
         @Bean DataSource dataSource()
@@ -258,6 +278,7 @@ class NoonOpeningServiceTest
             return new SqlSessionTemplate(f.getObject()).getMapper(SysUserSiteMapper.class);
         }
         @Bean SiteAuthGuard guard(SysUserSiteMapper m) { return new SiteAuthGuard(m); }
+        @Bean org.springframework.transaction.PlatformTransactionManager transactionManager(DataSource ds) { return new org.springframework.jdbc.datasource.DataSourceTransactionManager(ds); }
         @Bean JdbcTemplate jdbcTemplate(DataSource ds) { return new JdbcTemplate(ds); }
         @Bean NoonOpeningService openingService(JdbcTemplate j, SiteAuthGuard g) { return new NoonOpeningService(j, g); }
     }

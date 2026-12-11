@@ -116,12 +116,12 @@ final class MasterDataRules
         return gate.contains(code) ? List.of(code) : List.of();
     }
 
-    /** 站点编码只允许 AE/SA，与 SiteAuthGuard.SUPPORTED_SITES 同源。 */
+    /** 站点编码只允许 AE/SA/EG，与 SiteAuthGuard.SUPPORTED_SITES 同源。 */
     static String siteCode(String field, String value)
     {
         String code = required(field, value, 16).toUpperCase(Locale.ROOT);
         if (!SiteAuthGuard.SUPPORTED_SITES.contains(code))
-            throw new IllegalArgumentException(field + " 只允许 AE/SA");
+            throw new IllegalArgumentException(field + " 只允许 AE/SA/EG");
         return code;
     }
 

@@ -26,3 +26,6 @@ export function updateWarehouse(id, data) {
 export function changeWarehouseStatus(id, status) {
   return request({ url: BASE + '/' + id + '/status', method: 'post', params: { status } })
 }
+
+// 删除未使用的普通仓库
+export function deleteWarehouse(id) { return request({ url: BASE + '/' + id + '/delete', method: 'post', timeout: 60000 }) }

@@ -1,53 +1,32 @@
 package com.yx.web.task;
 
-import com.yx.noon.sync.NoonSellerLabSyncResult;
 import com.yx.noon.sync.NoonSellerLabSyncService;
+import com.yx.noon.sync.NoonSalesSyncTaskService;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
-/**
- * 若依定时任务：Seller Lab 只读数据同步（FBN 库存 / Sales；ASN 暂缓）。
- * 默认不在代码里自动高频执行；注册后由用户在「系统管理 → 定时任务」自行启用。
- * 调用目标示例：noonSellerLabTask.syncFbnAe()、noonSellerLabTask.syncSalesAe('2026-11-01','2026-11-30')
- */
+/** 定时同步：库存快照、ASN 列表和近 14 天销售。 */
 @Component("noonSellerLabTask")
-public class NoonSellerLabTask
-{
-    private static final Logger log = LoggerFactory.getLogger(NoonSellerLabTask.class);
-
-    private final NoonSellerLabSyncService service;
-
-    public NoonSellerLabTask(NoonSellerLabSyncService service)
-    {
-        this.service = service;
-    }
-
-    public void syncFbnAe() { syncFbn("AE"); }
-    public void syncFbnSa() { syncFbn("SA"); }
-
-    public void syncAsnAe() { syncAsn("AE"); }
-    public void syncAsnSa() { syncAsn("SA"); }
-
-    public void syncAsn(String siteCode)
-    {
-        NoonSellerLabSyncResult r = service.syncAsn(siteCode, 20);
-        log.info("Seller Lab ASN 同步 site={} 平台行={} 写入={} 截断={}",
-                r.siteCode(), r.platformRows(), r.writtenRows(), r.truncated());
-    }
-
-    public void syncFbn(String siteCode)
-    {
-        NoonSellerLabSyncResult r = service.syncFbnInventory(siteCode);
-        log.info("Seller Lab FBN 同步 site={} 平台行={} 写入={}", r.siteCode(), r.platformRows(), r.writtenRows());
-    }
-
-    public void syncSalesAe(String fromDate, String toDate) { syncSales("AE", fromDate, toDate); }
-    public void syncSalesSa(String fromDate, String toDate) { syncSales("SA", fromDate, toDate); }
-
-    public void syncSales(String siteCode, String fromDate, String toDate)
-    {
-        NoonSellerLabSyncResult r = service.syncSales(siteCode, fromDate, toDate, 5);
-        log.info("Seller Lab Sales 同步 site={} 平台行={} 写入={}", r.siteCode(), r.platformRows(), r.writtenRows());
-    }
+public class NoonSellerLabTask {
+ private static final Logger log=LoggerFactory.getLogger(NoonSellerLabTask.class);
+ private final NoonSellerLabSyncService service; private final NoonSalesSyncTaskService sales; private final NoonScheduledIdentity identity;
+ private final com.yx.noon.sync.PlatformAsnFetchService asnFetch; private final org.springframework.jdbc.core.JdbcTemplate jdbc;
+ public NoonSellerLabTask(NoonSellerLabSyncService service,NoonSalesSyncTaskService sales,NoonScheduledIdentity identity,com.yx.noon.sync.PlatformAsnFetchService asnFetch,org.springframework.jdbc.core.JdbcTemplate jdbc){this.service=service;this.sales=sales;this.identity=identity;this.asnFetch=asnFetch;this.jdbc=jdbc;}
+ public void syncFbnAe(){syncFbn("AE");} public void syncFbnSa(){syncFbn("SA");}
+ public void syncAsnAe(){syncAsn("AE");} public void syncAsnSa(){syncAsn("SA");}
+ public void syncSalesRecentAe(){syncSalesRecent("AE");} public void syncSalesRecentSa(){syncSalesRecent("SA");}
+ public void syncAsn(String site){identity.run(()->{
+  var r=service.syncAsn(site,100);
+  var pending=jdbc.queryForList("SELECT p.platform_asn_nr FROM noon_asn_platform p JOIN noon_platform_asn_binding b ON b.platform_asn_id=p.id LEFT JOIN noon_fbn_receipt_posting x ON x.platform_asn_id=p.id WHERE p.site_code=? AND p.status='ASN_STATUS_INBOUNDED' AND x.platform_asn_id IS NULL ORDER BY p.id",String.class,site);
+  int failed=0;for(String nr:pending){try{asnFetch.fetch(site,nr);}catch(RuntimeException e){failed++;log.warn("定时 ASN 明细处理失败 site={} asn={}",site,nr,e);}}
+  log.info("定时 ASN 站点={} 列表={} 明细={} 失败={} 截断={}",site,r.platformRows(),pending.size(),failed,r.truncated());
+  if(r.truncated() || failed>0) throw new IllegalStateException("ASN 同步不完整：列表截断="+r.truncated()+"，明细失败="+failed);
+ });}
+ public void syncFbn(String site){identity.run(()->{var r=service.syncFbnInventory(site);log.info("定时 FBN 站点={} 拉取={}",site,r.platformRows());});}
+ public void syncSalesRecent(String site){LocalDate end=LocalDate.now(ZoneId.of("Asia/Shanghai"));syncSales(site,end.minusDays(13).toString(),end.toString());}
+ public void syncSalesAe(String from,String to){syncSales("AE",from,to);} public void syncSalesSa(String from,String to){syncSales("SA",from,to);}
+ public void syncSales(String site,String from,String to){identity.run(()->{var r=sales.runScheduled(site,from,to,100);log.info("定时销售 站点={} 拉取={} 保存={} 截断={}",site,r.platformRows(),r.writtenRows(),r.truncated());if(r.truncated())throw new IllegalStateException("销售明细已达页数上限，可能未拉全");});}
 }

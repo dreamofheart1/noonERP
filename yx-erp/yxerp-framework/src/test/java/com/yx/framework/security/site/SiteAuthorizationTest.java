@@ -79,7 +79,7 @@ class SiteAuthorizationTest
     @Test
     void administratorHasEverySupportedSiteWithoutGrantRows()
     {
-        assertEquals(List.of("AE", "SA"), guard.allowedSiteCodes());
+        assertEquals(List.of("AE", "SA", "EG"), guard.allowedSiteCodes());
         assertEquals("SA", guard.requireSite("SA"));
         assertEquals(0, count("sys_user_site"));
     }
@@ -168,7 +168,7 @@ class SiteAuthorizationTest
     {
         service.replaceUserSites(2L, List.of("AE"));
         for (List<String> invalid : Arrays.asList(null, List.of("*"), List.of("SA", "XX"),
-                Arrays.asList((String) null), List.of("AE", "SA", "AE")))
+                Arrays.asList((String) null), List.of("AE", "SA", "EG", "AE")))
         {
             assertThrows(ServiceException.class, () -> service.replaceUserSites(2L, invalid));
             assertEquals(List.of("AE"), service.getUserSites(2L));

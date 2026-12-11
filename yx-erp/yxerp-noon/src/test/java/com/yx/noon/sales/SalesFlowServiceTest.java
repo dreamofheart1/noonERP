@@ -107,12 +107,12 @@ class SalesFlowServiceTest
         jdbc.execute("CREATE TABLE noon_sales_link(site_code VARCHAR,item_nr VARCHAR,sal_order_id BIGINT,sal_order_item_id BIGINT,status VARCHAR,synced_at TIMESTAMP)");
         jdbc.execute("CREATE TABLE noon_sales_time_basis(site_code VARCHAR,item_nr VARCHAR,order_basis VARCHAR,delivered_basis VARCHAR)");
         jdbc.execute("CREATE TABLE noon_opening_proposal(site_code VARCHAR,partner_sku VARCHAR,status VARCHAR,snapshot_at TIMESTAMP)");
-        jdbc.execute("CREATE TABLE noon_fbn_warehouse_binding(site_code VARCHAR,warehouse_id BIGINT)");
+        jdbc.execute("CREATE TABLE noon_fbn_ledger_binding(site_code VARCHAR,noon_warehouse_id BIGINT)");
         jdbc.update("INSERT INTO noon_sales_item VALUES('AE','ITEM-1','delivered','SKU',TIMESTAMP '2026-06-02 00:00:00',TIMESTAMP '2026-06-03 00:00:00','Fulfilled by Noon (FBN)',19.95,'AED')");
         jdbc.update("INSERT INTO noon_sales_link(site_code,item_nr) VALUES('AE','ITEM-1')");
         jdbc.update("INSERT INTO noon_sales_time_basis VALUES('AE','ITEM-1','SAMPLE_UTC','SAMPLE_UTC')");
         jdbc.update("INSERT INTO noon_opening_proposal VALUES('AE','SKU','CONFIRMED',TIMESTAMP '2026-06-01 00:00:00')");
-        jdbc.update("INSERT INTO noon_fbn_warehouse_binding VALUES('AE',?)",WAREHOUSE);
+        jdbc.update("INSERT INTO noon_fbn_ledger_binding VALUES('AE',?)",WAREHOUSE);
         seedBatch("AE",WAREHOUSE,5,"12.00","2026-06-01 00:00:00");seedLedger("AE",WAREHOUSE,5);
         var guard=context.getBean(com.yx.framework.security.site.SiteAuthGuard.class);
         var importer=new com.yx.noon.sync.NoonSalesAutoOrderService(jdbc,guard,flow);

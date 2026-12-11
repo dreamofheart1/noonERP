@@ -51,13 +51,17 @@ class NoonSellerLabSyncServiceTest
                 + "(1,'AE',1,current_timestamp(3)), (1,'SA',1,current_timestamp(3)), (2,'SA',1,current_timestamp(3))");
         jdbc.execute("create table md_partner_sku (id bigint auto_increment primary key, partner_sku varchar(128),"
                 + "sku_id bigint, site_code varchar(16), business_model varchar(24))");
-        jdbc.execute("create table md_sku (id bigint auto_increment primary key, sku_code varchar(64))");
+        jdbc.execute("create table md_sku (id bigint auto_increment primary key, sku_code varchar(64), image_url varchar(512), name_en varchar(256), name_ar varchar(256))");
         jdbc.execute("create table md_warehouse (id bigint auto_increment primary key, warehouse_code varchar(64),"
                 + "site_code varchar(16), warehouse_name varchar(256), is_fbn int default 0, status varchar(16) default 'ACTIVE')");
         jdbc.execute("create table noon_fbn_warehouse_binding(site_code varchar(8) primary key, warehouse_id bigint, created_by varchar(128))");
+        jdbc.execute("create table noon_fbn_ledger_binding(site_code varchar(8) primary key, system_warehouse_id bigint, noon_warehouse_id bigint)");
         jdbc.execute("create table inv_stock_ledger (id bigint auto_increment primary key, sku_id bigint, warehouse_id bigint, site_code varchar(16),"
                 + "qty_available int default 0, qty_unsellable int default 0, qty_in_transit int default 0)");
-        jdbc.execute("create table noon_fbn_sync_run(site_code varchar(8), captured_at timestamp(3), db_started_at timestamp(3), row_count int, unique(site_code,captured_at))");
+        jdbc.execute("create table md_site(id bigint primary key, site_code varchar(8))");
+        jdbc.update("insert into md_site values (1,'AE'),(2,'SA')");
+        jdbc.execute("create table noon_opening_proposal(site_code varchar(8), snapshot_at timestamp(3))");
+        jdbc.execute("create table noon_fbn_sync_run(id bigint auto_increment primary key,site_code varchar(8), captured_at timestamp(3), db_started_at timestamp(3), row_count int, unique(site_code,captured_at))");
         jdbc.execute("create table noon_fbn_inventory_snapshot (id bigint auto_increment primary key, site_code varchar(8),"
                 + "partner_sku varchar(128), sku varchar(128), warehouse_code varchar(128), saleable int, non_saleable int,"
                 + "qty int, captured_at timestamp(3), source varchar(32), synced_at timestamp(3),"
@@ -69,6 +73,7 @@ class NoonSellerLabSyncServiceTest
                 + "currency_code char(3), awb_nr varchar(128), source varchar(32), synced_at timestamp(3),"
                 + "constraint uk_sales_item unique(site_code,item_nr))");
         jdbc.update("insert into md_sku(id,sku_code) values (1,'SKU-1')");
+        jdbc.update("update md_sku set image_url='image.png',name_en='Speaker' where id=1");
         jdbc.update("insert into md_partner_sku(partner_sku,sku_id,site_code,business_model) values ('NM1',1,'AE','noon')");
         loginAs(1L);
         service = context.getBean(NoonSellerLabSyncService.class);
@@ -142,7 +147,7 @@ class NoonSellerLabSyncServiceTest
         try { Thread.sleep(5); } catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new IllegalStateException(e); }
         service.persistFbn("AE", List.of());
         assertEquals(0, service.compare("AE", 0, 50).rows().size());
-        assertEquals(2, jdbc.queryForObject("select count(*) from noon_fbn_sync_run where site_code='AE'", Integer.class));
+        assertEquals(1, jdbc.queryForObject("select count(*) from noon_fbn_sync_run where site_code='AE'", Integer.class));
     }
 
     @Test
@@ -152,14 +157,18 @@ class NoonSellerLabSyncServiceTest
         service.persistFbn("AE", List.of(new FbnInventoryRow("AE", "NM1", "Z1", "AUH01", 12, 2, 14)));
         try { Thread.sleep(5); } catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new IllegalStateException(e); }
         service.persistFbn("AE", List.of(new FbnInventoryRow("AE", "NM1", "Z1", "AUH01", 10, 2, 12)));
-        assertEquals(2, jdbc.queryForObject("select count(*) from noon_fbn_inventory_snapshot", Integer.class));
+        assertEquals(1, jdbc.queryForObject("select count(*) from noon_fbn_inventory_snapshot", Integer.class));
         assertEquals(10, jdbc.queryForObject("select saleable from noon_fbn_inventory_snapshot order by captured_at desc limit 1", Integer.class));
 
         jdbc.update("insert into md_warehouse(id,warehouse_code,site_code,warehouse_name,is_fbn) values "
                 + "(1,'FBN-AE','AE','AE FBN',1), (2,'LOCAL-AE','AE','AE Local',0)");
 
         jdbc.update("insert into noon_fbn_warehouse_binding values ('AE',1,'test')");
+        jdbc.update("insert into md_warehouse(id,warehouse_code,site_code,warehouse_name,is_fbn) values (4,'SYSTEM-AE','AE','System FBN',1)");
+        jdbc.update("insert into noon_fbn_ledger_binding values ('AE',4,1)");
         NoonSellerLabCompare cmp = service.compare("AE", 0, 50);
+        assertEquals("image.png", cmp.rows().get(0).imageUrl());
+        assertEquals("Speaker", cmp.rows().get(0).productName());
         assertEquals(1, cmp.rows().size());
         assertEquals(1, cmp.total());
         assertNull(cmp.rows().get(0).systemAvailable(), "系统无台账记录必须显示未同步，不得当 0");
@@ -174,34 +183,102 @@ class NoonSellerLabSyncServiceTest
         assertEquals("", cmp2.rows().get(0).note());
         jdbc.update("insert into md_sku(id,sku_code) values (2,'UNMAPPED')");
         jdbc.update("insert into inv_stock_ledger(sku_id,warehouse_id,site_code,qty_available,qty_unsellable,qty_in_transit) values (2,1,'AE',7,1,0)");
-        assertEquals(1, service.systemOnlyInventory("AE").size());
+        var missing = service.compare("AE", 1, 1);
+        assertEquals(2, missing.total());
+        assertEquals("UNMAPPED", missing.rows().get(0).partnerSku());
+        assertEquals(0, missing.rows().get(0).officialSaleable());
+        assertEquals(7, missing.rows().get(0).systemAvailable());
+        org.junit.jupiter.api.Assertions.assertTrue(missing.rows().get(0).note().contains("未匹配"));
+        jdbc.update("insert into md_sku(id,sku_code) values (3,'SYSTEM-ONLY')");
+        jdbc.update("insert into inv_stock_ledger(sku_id,warehouse_id,site_code,qty_available,qty_unsellable,qty_in_transit) values (3,4,'AE',99,0,0)");
+        assertEquals(1, service.systemOnlyInventory("AE").size(), "系统入库仓的记录不能混入 Noon 实收仓待核清单");
         jdbc.update("insert into md_warehouse(id,warehouse_code,site_code,warehouse_name,is_fbn) values (3,'FBN-OTHER','AE','Other FBN',1)");
         assertEquals(8, service.compare("AE", 0, 50).rows().get(0).systemAvailable());
         jdbc.update("delete from noon_fbn_warehouse_binding where site_code='AE'");
+        assertEquals(8, service.compare("AE", 0, 50).rows().get(0).systemAvailable(), "对账必须使用 Noon 实收仓绑定");
+        jdbc.update("delete from noon_fbn_ledger_binding where site_code='AE'");
         assertNull(service.compare("AE", 0, 50).rows().get(0).systemAvailable());
         assertThrows(IllegalArgumentException.class, () -> service.systemOnlyInventory("AE"));
         jdbc.update("insert into noon_fbn_warehouse_binding values ('AE',1,'test')");
+        jdbc.update("insert into noon_fbn_ledger_binding values ('AE',4,1)");
         jdbc.update("delete from md_warehouse where id=3");
         jdbc.update("insert into md_partner_sku(partner_sku,sku_id,site_code,business_model) values ('NM2',1,'AE','noon')");
         assertNull(service.compare("AE", 0, 50).rows().get(0).systemAvailable());
     }
 
     @Test
+    void compareUsesSelectedSnapshotAndRejectsOtherSite() {
+        jdbc.update("insert into noon_fbn_sync_run(site_code,captured_at,row_count) values ('AE','2026-12-08 12:00:00',1),('AE','2026-12-10 12:00:00',1),('SA','2026-12-09 12:00:00',0)");
+        jdbc.update("insert into noon_fbn_inventory_snapshot(site_code,partner_sku,sku,warehouse_code,saleable,non_saleable,qty,captured_at) values ('AE','NM1','N1','W',5,0,5,'2026-12-08 12:00:00'),('AE','NM1','N1','W',9,0,9,'2026-12-10 12:00:00')");
+        Long first = jdbc.queryForObject("select id from noon_fbn_sync_run where site_code='AE' order by captured_at limit 1",Long.class);
+        Long other = jdbc.queryForObject("select id from noon_fbn_sync_run where site_code='SA'",Long.class);
+        assertEquals(5,service.compare("AE",first,0,20).rows().get(0).officialSaleable());
+        assertEquals(9,service.compare("AE",0,20).rows().get(0).officialSaleable());
+        assertThrows(IllegalArgumentException.class,()->service.compare("AE",other,0,20));
+    }
+
+    @Test
+    void refusesReplacingSnapshotReferencedByOpening() {
+        service.persistFbn("AE", List.of(new FbnInventoryRow("AE", "P1", "N1", "W1", 5, 0, 5)));
+        jdbc.update("insert into noon_opening_proposal(site_code,snapshot_at) select site_code,captured_at from noon_fbn_sync_run where site_code='AE'");
+        assertThrows(IllegalStateException.class, () -> service.persistFbn("AE", List.of(new FbnInventoryRow("AE", "P1", "N1", "W1", 9, 0, 9))));
+        assertEquals(5,jdbc.queryForObject("select saleable from noon_fbn_inventory_snapshot where partner_sku='P1'",Integer.class));
+    }
+
+    @Test
+    void snapshotHistoryGroupsDaysAndReadsSelectedBatch() {
+        jdbc.update("insert into noon_fbn_sync_run(site_code,captured_at,db_started_at,row_count) values ('AE',TIMESTAMP '2026-12-08 10:00:00',CURRENT_TIMESTAMP,1),('AE',TIMESTAMP '2026-12-10 10:00:00',CURRENT_TIMESTAMP,1),('AE',TIMESTAMP '2026-12-10 11:00:00',CURRENT_TIMESTAMP,1),('SA',TIMESTAMP '2026-12-10 12:00:00',CURRENT_TIMESTAMP,0)");
+        jdbc.update("insert into noon_fbn_inventory_snapshot(site_code,partner_sku,sku,warehouse_code,saleable,non_saleable,qty,captured_at,source,synced_at) values ('AE','P1','N1','W1',3,0,3,TIMESTAMP '2026-12-08 10:00:00','test',CURRENT_TIMESTAMP),('AE','P1','N1','W1',9,0,9,TIMESTAMP '2026-12-10 11:00:00','test',CURRENT_TIMESTAMP)");
+        var runs=service.fbnRuns("AE",0,20);
+        assertEquals(2,runs.total());
+        long latest=((Number)runs.rows().get(0).get("ID")).longValue();
+        long previous=((Number)runs.rows().get(1).get("ID")).longValue();
+        assertEquals(9,((Number)service.fbnRunItems("AE",latest,0,20).rows().get(0).get("SALEABLE")).intValue());
+        assertEquals(3,((Number)service.fbnRunItems("AE",previous,0,20).rows().get(0).get("SALEABLE")).intValue());
+        assertThrows(IllegalArgumentException.class,()->service.fbnRunItems("SA",latest,0,20));
+        jdbc.update("insert into md_warehouse(id,warehouse_code,site_code,warehouse_name,is_fbn) values(1,'NOON-AE','AE','Noon',1)");
+        jdbc.update("insert into noon_fbn_ledger_binding values('AE',2,1)");
+        jdbc.update("insert into md_sku(id,sku_code) values(10,'SKU-P2')");
+        jdbc.update("insert into md_partner_sku(partner_sku,sku_id,site_code,business_model) values('P2',10,'AE','noon')");
+        jdbc.update("insert into inv_stock_ledger(sku_id,warehouse_id,site_code,qty_available,qty_unsellable,qty_in_transit) values(10,1,'AE',2,0,0)");
+        jdbc.update("insert into noon_fbn_inventory_snapshot(site_code,partner_sku,sku,warehouse_code,saleable,non_saleable,qty,captured_at,source,synced_at) values ('AE','P2','N2','W1',2,0,2,TIMESTAMP '2026-12-10 11:00:00','test',CURRENT_TIMESTAMP)");
+        assertEquals(0,service.systemOnlyInventory("AE",latest).size());
+        assertEquals(1,service.systemOnlyInventory("AE",previous).size());
+        assertThrows(IllegalArgumentException.class,()->service.systemOnlyInventory("SA",latest));
+    }
+
+    @Test
     void asnStatusFiltersAcrossPagesAndRespectsSites()
     {
-        jdbc.execute("create table noon_asn_platform(id bigint primary key,site_code varchar(8),platform_asn_nr varchar(128),status varchar(128),dst_warehouse_code varchar(128),expected_qty int,qty_received int,qty_putaway int,platform_updated_at timestamp)");
+        jdbc.execute("create table noon_asn_platform(id bigint primary key,site_code varchar(8),platform_asn_nr varchar(128),status varchar(128),dst_warehouse_code varchar(128),expected_qty int,qty_received int,qty_putaway int,platform_updated_at timestamp,items_json clob)");
         jdbc.execute("create table noon_platform_asn_binding(platform_asn_id bigint,first_leg_id bigint,asn_id bigint)");
         jdbc.execute("create table log_first_leg(id bigint,shipment_no varchar(64))");
         jdbc.execute("create table log_asn(id bigint,asn_no varchar(64))");
         jdbc.update("insert into noon_asn_platform(id,site_code,platform_asn_nr,status) values (1,'AE','A','ASN_STATUS_INBOUNDED'),(2,'AE','B','ASN_STATUS_CANCELED'),(3,'AE','C','ASN_STATUS_INBOUNDED'),(4,'SA','D','ASN_STATUS_EXPIRED')");
         jdbc.update("update noon_asn_platform set platform_updated_at=TIMESTAMP '2026-01-01 00:00:00' where id=1");
         jdbc.update("update noon_asn_platform set platform_updated_at=TIMESTAMP '2026-02-01 00:00:00' where id=3");
+        jdbc.update("update noon_asn_platform set items_json=? where id=3", "{\"declared\":[],\"fetchedAt\":\"2026-12-11T00:00:00Z\"}");
         assertEquals(2,service.listAsnStatuses("AE").size());
         assertEquals(2,service.listAsn("AE",0,1,"ASN_STATUS_INBOUNDED").total());
         assertEquals("C",service.listAsn("AE",0,1,"ASN_STATUS_INBOUNDED").rows().get(0).platformAsnNr());
+        org.junit.jupiter.api.Assertions.assertTrue(service.listAsn("AE",0,1,"ASN_STATUS_INBOUNDED").rows().get(0).detailsFetched());
+        org.junit.jupiter.api.Assertions.assertFalse(service.listAsn("AE",1,1,"ASN_STATUS_INBOUNDED").rows().get(0).detailsFetched());
         assertEquals("A",service.listAsn("AE",1,1,"ASN_STATUS_INBOUNDED").rows().get(0).platformAsnNr());
         assertEquals(0,service.listAsn("AE",0,10,"ASN_STATUS_EXPIRED").total());
         loginAs(2L); assertThrows(AccessDeniedException.class,()->service.listAsnStatuses("AE"));
+    }
+
+    @Test
+    void salesSortNewestFirstAndKeepMissingTimesLast() {
+        service.persistSales("AE", List.of(
+            new SalesItemRow("AE","OLD","P1","N1","delivered","FBN","2026-12-01T10:00:00Z",null,null,"1","AED",null),
+            new SalesItemRow("AE","NEW","P1","N1","delivered","FBN","2026-12-10T10:00:00Z",null,null,"1","AED",null),
+            new SalesItemRow("AE","UNKNOWN","P1","N1","delivered","FBN",null,null,null,"1","AED",null)));
+        var first=service.listSales("AE",0,2); var second=service.listSales("AE",2,2);
+        assertEquals(3,first.total());
+        assertEquals("NEW",first.rows().get(0).itemNr());
+        assertEquals("OLD",first.rows().get(1).itemNr());
+        assertEquals("UNKNOWN",second.rows().get(0).itemNr());
     }
 
     @Test

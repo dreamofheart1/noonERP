@@ -50,9 +50,10 @@
           <el-tag :type="scope.row.status === 'ACTIVE' ? 'success' : 'info'">{{ scope.row.status === 'ACTIVE' ? '启用' : '停用' }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" align="center" class-name="small-padding fixed-width" width="260">
+      <el-table-column label="操作" align="center" class-name="small-padding fixed-width" width="300">
         <template #default="scope">
           <el-button link type="primary" @click="viewStock(scope.row)" v-hasPermi="['noon:inventory:ledger:list']">查看库存</el-button>
+          <el-button link type="danger" @click="handleDelete(scope.row)" v-hasPermi="['noon:masterdata:warehouse:status']">删除</el-button>
           <el-button link type="primary" icon="Edit" @click="handleUpdate(scope.row)" v-hasPermi="['noon:masterdata:warehouse:save']">修改</el-button>
           <el-button link type="warning" icon="Close" @click="handleStatus(scope.row, 'INACTIVE')" v-if="scope.row.status === 'ACTIVE'" v-hasPermi="['noon:masterdata:warehouse:status']">停用</el-button>
           <el-button link type="primary" icon="Check" @click="handleStatus(scope.row, 'ACTIVE')" v-if="scope.row.status === 'INACTIVE'" v-hasPermi="['noon:masterdata:warehouse:status']">启用</el-button>
@@ -62,6 +63,21 @@
     <pagination v-show="total > 0" :total="total" v-model:page="queryParams.pageNum" v-model:limit="queryParams.limit" @update:limit="queryParams.pageNum = 1" @pagination="getList" />
     <el-dialog :title="title" v-model="open" width="600px" append-to-body>
       <el-form ref="warehouseRef" :model="form" :rules="rules" label-width="110px">
+      <el-form-item v-if="!form.id" label="创建用途">
+        <el-radio-group v-model="createKind"><el-radio value="ordinary">普通仓库</el-radio><el-radio value="noon">Noon 实收仓</el-radio></el-radio-group>
+      </el-form-item>
+      <template v-if="!form.id && createKind === 'noon'">
+        <el-form-item label="站点" prop="siteCode"><el-select v-model="form.siteCode" placeholder="请选择站点" style="width:100%"><el-option v-for="s in siteOptions" :key="s.value" :label="s.label" :value="s.value" /></el-select></el-form-item>
+        <el-form-item label="建账起点"><el-radio-group v-model="openingMode"><el-radio value="zero">从零开始</el-radio><el-radio value="snapshot">选择库存快照</el-radio></el-radio-group></el-form-item>
+        <el-alert :closable="false" type="warning" show-icon :title="openingMode === 'zero' ? '从零建仓仍在开发，可先试算阿联酋站历史数据，暂不能创建仓库。' : '按快照创建独立实收仓仍在开发，暂不能创建仓库。'" />
+        <el-form-item v-if="openingMode === 'zero'" style="margin-top:16px"><el-button :loading="previewLoading" :disabled="form.siteCode !== 'AE'" @click="previewHistory">试算历史数据</el-button></el-form-item>
+        <div v-if="preview" class="preview-summary">已入仓 ASN {{ preview.asnCount }} 张 · FBN 已送达 {{ preview.salesCount }} 件 · 待核 {{ preview.issues.length }} 项
+          <el-alert type="info" :closable="false" title="仅供核对：按正常实收减去已送达试算，尚未计入退货或其他库存调整，不会创建仓库或修改库存。" />
+          <el-table v-if="preview.issues.length" :data="preview.issues" border max-height="180"><el-table-column label="ASN" prop="asn" width="170" /><el-table-column label="待核内容" prop="message" /></el-table>
+          <el-table :data="preview.rows" border max-height="260"><el-table-column label="SKU" prop="partnerSku" /><el-table-column label="正常实收" prop="received" /><el-table-column label="已送达" prop="delivered" /><el-table-column label="试算数量" prop="estimated" /></el-table>
+        </div>
+      </template>
+      <template v-else>
       <el-form-item label="仓库编码" prop="warehouseCode">
         <el-input v-model="form.warehouseCode" placeholder="请输入仓库编码" />
       </el-form-item>
@@ -100,10 +116,11 @@
           <el-option label="停用" value="INACTIVE" />
         </el-select>
       </el-form-item>
+      </template>
       </el-form>
       <template #footer>
         <div class="dialog-footer">
-          <el-button type="primary" @click="submitForm">确 定</el-button>
+          <el-button type="primary" :disabled="!form.id && createKind === 'noon'" @click="submitForm">确 定</el-button>
           <el-button @click="cancel">取 消</el-button>
         </div>
       </template>
@@ -114,7 +131,8 @@
 <script setup name="Warehouse">
 import { useRouter } from "vue-router"
 import { useSiteScope } from "@/composables/useSiteScope"
-import { listWarehouse, getWarehouse, addWarehouse, updateWarehouse, changeWarehouseStatus } from "@/api/noon/masterdata/warehouse"
+import { listWarehouse, getWarehouse, addWarehouse, updateWarehouse, changeWarehouseStatus, deleteWarehouse } from "@/api/noon/masterdata/warehouse"
+import { previewNoonHistory } from "@/api/noon/sellerlab"
 const { proxy } = getCurrentInstance()
 const router = useRouter()
 function viewStock(row) { router.push(`/noon-masterdata/warehouse-stock/${row.id}`) }
@@ -126,6 +144,14 @@ const ids = ref([])
 const single = ref(true)
 const total = ref(0)
 const title = ref("")
+const createKind=ref('ordinary'), openingMode=ref('zero'), previewLoading=ref(false), preview=ref(null)
+async function previewHistory() {
+  if(form.value.siteCode !== 'AE')return
+  previewLoading.value=true;preview.value=null
+  const site=form.value.siteCode
+  try {const res=await previewNoonHistory(site);if(open.value && form.value.siteCode===site && createKind.value==='noon' && openingMode.value==='zero')preview.value=res.data} finally {previewLoading.value=false}
+}
+watch(() => [form.value.siteCode, openingMode.value, createKind.value], () => { preview.value=null })
 const data = reactive({
   form: {},
   queryParams: { pageNum: 1, limit: 10,
@@ -163,6 +189,7 @@ function getList() {
 function cancel() { open.value = false; reset() }
 function reset() {
   proxy.resetForm("warehouseRef")
+  createKind.value='ordinary';openingMode.value='zero';preview.value=null
   form.value = {
     warehouseCode: null,
     // 新增默认站点取当前站点；ALL 时留空，必须由用户选择（仓库站点创建后不可变）
@@ -184,6 +211,7 @@ function handleUpdate(row) {
   getWarehouse(_id).then(res => { form.value = res.data || {}; open.value = true; title.value = "修改仓库" })
 }
 function submitForm() {
+  if (!form.value.id && createKind.value === 'noon') return
   proxy.$refs["warehouseRef"].validate(valid => {
     if (!valid) return
     const op = form.value.id != null ? updateWarehouse(form.value.id, form.value) : addWarehouse(form.value)
@@ -193,6 +221,7 @@ function submitForm() {
 function handleStatus(row, status) {
   changeWarehouseStatus(row.id, status).then(() => { proxy.$modal.msgSuccess("操作成功"); getList() })
 }
+function handleDelete(row) { proxy.$modal.confirm(`确定删除仓库“${row.warehouseName || row.warehouseCode}”？`).then(() => deleteWarehouse(row.id)).then(() => { proxy.$modal.msgSuccess("已删除"); getList() }).catch(() => {}) }
 function handleDisable() { const id = ids.value[0]; if (id) changeWarehouseStatus(id, 'INACTIVE').then(() => { proxy.$modal.msgSuccess("已停用"); getList() }) }
 function handleEnable() { const id = ids.value[0]; if (id) changeWarehouseStatus(id, 'ACTIVE').then(() => { proxy.$modal.msgSuccess("已启用"); getList() }) }
 getList()

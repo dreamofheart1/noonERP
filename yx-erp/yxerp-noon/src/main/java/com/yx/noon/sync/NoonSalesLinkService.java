@@ -43,9 +43,15 @@ public class NoonSalesLinkService
         String site = NoonSellerLabClient.requireSite(siteCode);
         guard.requireSite(site);
         List<Map<String, Object>> items = jdbc.queryForList(
-                "SELECT item_nr,partner_sku,sku,status,order_ts,delivered_ts FROM noon_sales_item WHERE site_code=?",
-                site);
+                "SELECT i.item_nr,i.partner_sku,i.sku,i.status,i.order_ts,i.delivered_ts, "
+                + "l.id AS link_id,l.sal_order_id,l.sal_order_item_id,l.status AS link_status,l.delivered_at AS link_delivered_at, "
+                + "b.order_basis,c.snapshot_at AS cutoff FROM noon_sales_item i "
+                + "LEFT JOIN noon_sales_link l ON l.site_code=i.site_code AND l.item_nr=i.item_nr "
+                + "LEFT JOIN noon_sales_time_basis b ON b.site_code=i.site_code AND b.item_nr=i.item_nr "
+                + "LEFT JOIN (SELECT site_code,partner_sku,MAX(snapshot_at) AS snapshot_at FROM noon_opening_proposal WHERE status='CONFIRMED' GROUP BY site_code,partner_sku) c ON c.site_code=i.site_code AND c.partner_sku=i.partner_sku "
+                + "WHERE i.site_code=?", site);
         List<SalesLinkRow> out = new ArrayList<>();
+        List<Object[]> updates = new ArrayList<>();
         for (Map<String, Object> i : items)
         {
             String itemNr = (String) i.get("item_nr");
@@ -56,17 +62,14 @@ public class NoonSalesLinkService
             Long orderId = null;
             String storedStatus;
 
-            List<Map<String, Object>> linked = jdbc.queryForList(
-                    "SELECT sal_order_id,sal_order_item_id,status,delivered_at FROM noon_sales_link WHERE site_code=? AND item_nr=?",
-                    site, itemNr);
-            if (!linked.isEmpty())
+            if (i.get("link_id") != null)
             {
-                String old = String.valueOf(linked.get(0).get("status"));
-                Object oldDeliveredAt = linked.get(0).get("delivered_at");
+                String old = String.valueOf(i.get("link_status"));
+                Object oldDeliveredAt = i.get("link_delivered_at");
                 boolean wasDelivered = oldDeliveredAt != null
                         || old.contains("DELIVER") || "READY_FOR_FIFO".equals(old) || "NO_ORDER_LINK".equals(old) || "POSTED".equals(old);
-                orderItemId = (Long) linked.get(0).get("sal_order_item_id");
-                orderId = (Long) linked.get(0).get("sal_order_id");
+                orderItemId = i.get("sal_order_item_id") instanceof Number n ? n.longValue() : null;
+                orderId = i.get("sal_order_id") instanceof Number n ? n.longValue() : null;
                 if (wasDelivered && !isDelivered(status))
                 {
                     decision = "STATE_REGRESSION";
@@ -100,19 +103,16 @@ public class NoonSalesLinkService
 
             if ("NO_ORDER_LINK".equals(decision))
             {
-                String partnerSku = i.get("partner_sku") == null ? "" : String.valueOf(i.get("partner_sku"));
-                List<Map<String, Object>> cutovers = jdbc.queryForList("SELECT MAX(snapshot_at) AS snapshot_at FROM noon_opening_proposal WHERE site_code=? AND partner_sku=? AND status='CONFIRMED'", site, partnerSku);
-                Object cutover = cutovers.isEmpty() ? null : cutovers.get(0).get("snapshot_at");
-                List<String> bases = jdbc.queryForList("SELECT order_basis FROM noon_sales_time_basis WHERE site_code=? AND item_nr=?", String.class, site, itemNr);
-                boolean knownTime = !bases.isEmpty() && ("EXPLICIT".equals(bases.get(0)) || "SAMPLE_UTC".equals(bases.get(0)));
+                Object cutover = i.get("cutoff");
+                Object basis = i.get("order_basis");
+                boolean knownTime = "EXPLICIT".equals(basis) || "SAMPLE_UTC".equals(basis);
                 note += cutover == null ? "；尚未确认期初，暂不能扣库存" : knownTime ? "；已按时间依据转换，期初前后归属仍需核对" : "；历史时间口径未知，需重新同步并核对";
             }
-            jdbc.update("INSERT INTO noon_sales_link(site_code,item_nr,sal_order_id,sal_order_item_id,status,delivered_at,synced_at) "
-                            + "VALUES(?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE status=VALUES(status),delivered_at=COALESCE(VALUES(delivered_at),delivered_at),synced_at=VALUES(synced_at)",
-                    site, itemNr, orderId, orderItemId, storedStatus,
-                    i.get("delivered_ts"), Timestamp.valueOf(LocalDateTime.now()));
+            updates.add(new Object[]{site,itemNr,orderId,orderItemId,storedStatus,i.get("delivered_ts"),Timestamp.valueOf(LocalDateTime.now())});
             out.add(new SalesLinkRow(site, itemNr, decision, note));
         }
+        String upsert="INSERT INTO noon_sales_link(site_code,item_nr,sal_order_id,sal_order_item_id,status,delivered_at,synced_at) VALUES(?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE status=CASE WHEN status='POSTED' THEN status ELSE VALUES(status) END,delivered_at=COALESCE(VALUES(delivered_at),delivered_at),synced_at=VALUES(synced_at)";
+        for(int start=0;start<updates.size();start+=200) jdbc.batchUpdate(upsert,updates.subList(start,Math.min(start+200,updates.size())));
         return out;
     }
 

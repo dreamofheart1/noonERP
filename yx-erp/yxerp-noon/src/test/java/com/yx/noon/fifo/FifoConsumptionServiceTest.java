@@ -83,7 +83,7 @@ class FifoConsumptionServiceTest
         jdbc.execute("create table inv_batch (id bigint auto_increment primary key, batch_no varchar(64) not null, "
                 + "sku_id bigint not null, warehouse_id bigint not null, site_code varchar(16) not null, "
                 + "received_at timestamp not null, qty_in int not null, qty_remaining int not null, "
-                + "unit_cost decimal(18,4) not null, status varchar(16) not null default 'OPEN', "
+                + "unit_cost decimal(18,4), status varchar(16) not null default 'OPEN', "
                 + "unique key(batch_no))");
         jdbc.execute("create table inv_stock_ledger (id bigint auto_increment primary key, sku_id bigint not null, "
                 + "warehouse_id bigint not null, site_code varchar(16) not null, qty_available int not null default 0, "
@@ -91,8 +91,8 @@ class FifoConsumptionServiceTest
         jdbc.execute("create table inv_batch_consumption (id bigint auto_increment primary key, "
                 + "consumption_no varchar(64) not null, biz_event_key varchar(160) not null, "
                 + "source_event_id varchar(128), batch_id bigint not null, sal_order_item_id bigint, "
-                + "sku_id bigint not null, qty int not null, unit_cost decimal(18,4) not null, "
-                + "amount decimal(18,4) not null, consumed_at timestamp not null, "
+                + "sku_id bigint not null, qty int not null, unit_cost decimal(18,4), "
+                + "amount decimal(18,4), consumed_at timestamp not null, "
                 + "move_type varchar(24) not null, sign int not null, period char(7), cross_period int not null default 0, "
                 + "raw_payload varchar(4000), created_at timestamp not null, "
                 + "unique key(consumption_no), unique key(biz_event_key,batch_id))");
@@ -207,6 +207,17 @@ class FifoConsumptionServiceTest
     }
 
     private int count(String table) { return jdbc.queryForObject("select count(*) from " + table, Integer.class); }
+
+    @Test
+    void unknownCostStillDeductsQuantityWithoutInventingCost() {
+        long order=seedOrder("AE","O-UNKNOWN"); long item=seedItem(order,11L,3);
+        seedLedger("AE",11L,100L,3); long batch=seedBatch("AE",11L,100L,"2026-11-01 00:00:00",3,"10.0000");
+        jdbc.update("UPDATE inv_batch SET unit_cost=NULL WHERE id=?",batch);
+        String raw=payload(item,11L,1);seedEvent("EVT-UNKNOWN","AE",raw);
+        assertTrue(service.postDelivery(input("AE","EVT-UNKNOWN",item,11L,1,raw)).posted());
+        assertEquals(2,jdbc.queryForObject("SELECT qty_available FROM inv_stock_ledger",Integer.class));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM inv_batch_consumption WHERE unit_cost IS NULL AND amount IS NULL",Integer.class));
+    }
 
     @Test
     void postedFifoConsumesOldestBatchFirst()

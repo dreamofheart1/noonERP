@@ -172,7 +172,7 @@ public class ReversalService
 
         // 7) 写入红冲流水：sign=-1 表示红冲，金额正值乘 sign 即 COGS 减项。
         LocalDateTime now = now();
-        java.math.BigDecimal amount = orig.unitCost().multiply(java.math.BigDecimal.valueOf(in.qty()));
+        java.math.BigDecimal amount = orig.unitCost() == null ? null : orig.unitCost().multiply(java.math.BigDecimal.valueOf(in.qty()));
         KeyHolder generated = new GeneratedKeyHolder();
         try
         {

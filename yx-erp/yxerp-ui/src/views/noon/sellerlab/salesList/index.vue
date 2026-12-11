@@ -7,20 +7,22 @@
 
     <el-form :inline="true" style="margin-top:12px">
       <el-form-item label="站点">
-        <el-select v-model="queryParams.siteCode" style="width:100px">
+        <el-select v-model="queryParams.siteCode" style="width:100px" :disabled="syncing">
           <el-option label="AE" value="AE" />
           <el-option label="SA" value="SA" />
         </el-select>
       </el-form-item>
-      <el-form-item label="开始日期"><el-date-picker v-model="dateRange[0]" type="date" value-format="YYYY-MM-DD" placeholder="开始" /></el-form-item>
-      <el-form-item label="结束日期"><el-date-picker v-model="dateRange[1]" type="date" value-format="YYYY-MM-DD" placeholder="结束" /></el-form-item>
-      <el-form-item label="拉取页数"><el-input-number v-model="maxPages" :min="1" :max="100" style="width:110px" /></el-form-item>
+      <el-form-item label="开始日期"><el-date-picker v-model="dateRange[0]" :disabled="syncing" type="date" value-format="YYYY-MM-DD" placeholder="开始" /></el-form-item>
+      <el-form-item label="结束日期"><el-date-picker v-model="dateRange[1]" :disabled="syncing" type="date" value-format="YYYY-MM-DD" placeholder="结束" /></el-form-item>
+      <el-form-item label="拉取页数"><el-input-number v-model="maxPages" :disabled="syncing" :min="1" :max="100" style="width:110px" /></el-form-item>
       <el-form-item>
         <el-button type="primary" icon="Search" @click="handleQuery">查询</el-button>
         <el-button type="warning" icon="RefreshRight" :loading="syncing" @click="handleSync"
                    v-hasPermi="['noon:masterdata:sku:save']">从Noon拉取</el-button>
       </el-form-item>
     </el-form>
+
+    <el-alert v-if="syncMessage" :title="syncMessage" :type="syncFailed ? 'warning' : 'info'" :closable="false" show-icon style="margin-bottom:12px" />
 
     <el-table v-loading="loading" :data="rows" border>
       <el-table-column label="编号(item_nr)" prop="itemNr" width="200" show-overflow-tooltip />
@@ -43,12 +45,16 @@
 </template>
 
 <script setup name="NoonSalesList">
-import { listSalesItems, syncSalesItems } from '@/api/noon/sellerlab'
+import { listSalesItems, startSalesSync, salesSyncProgress } from '@/api/noon/sellerlab'
 const { proxy } = getCurrentInstance()
 const rows = ref([])
 const total = ref(0)
 const loading = ref(true)
 const syncing = ref(false)
+const syncMessage = ref('')
+const syncFailed = ref(false)
+let pollTimer = null
+let pollVersion = 0
 const dateRange = ref([])
 const maxPages = ref(5)
 const queryParams = ref({ pageNum: 1, limit: 50, siteCode: 'AE' })
@@ -70,19 +76,36 @@ function getList() {
   }).catch(() => { loading.value = false })
 }
 function handleQuery() { queryParams.value.pageNum = 1; getList() }
+function schedulePoll(site, version) { clearTimeout(pollTimer); pollTimer=setTimeout(() => pollProgress(site,version), 2000) }
+async function pollProgress(site,version) {
+  try {
+    const res=await salesSyncProgress(site)
+    if(version!==pollVersion || site!==queryParams.value.siteCode) return
+    const state=res.data || {}
+    syncFailed.value=state.stage === 'FAILED'
+    if(state.stage === 'PULLING' || state.stage === 'PROCESSING') {
+      syncing.value=true; syncMessage.value=state.message || '正在处理'; schedulePoll(site,version)
+    } else {
+      const wasRunning=syncing.value; syncing.value=false
+      if(state.stage === 'DONE') {
+        syncMessage.value=`拉取完成：获取 ${state.platformRows || 0} 条，保存 ${state.writtenRows || 0} 条；未处理库存${state.truncated ? '；已达页数上限，可能未拉全' : ''}`
+        if(wasRunning) handleQuery()
+      } else if(state.stage === 'FAILED') syncMessage.value=state.message || '处理失败，请重试'
+      else syncMessage.value=''
+    }
+  } catch(e) { if(version===pollVersion && syncing.value) { syncMessage.value='暂时无法获取状态，正在重试'; schedulePoll(site,version) } }
+}
 function handleSync() {
   if (!dateRange.value || dateRange.value.length !== 2) { proxy.$modal.msgWarning('请选择日期区间'); return }
-  proxy.$modal.confirm('将按约3秒间隔拉取官方Sales明细；有相应权限时，会处理已确认期初后的送达商品并扣减库存。是否继续？').then(() => {
-    syncing.value = true
-    syncSalesItems({ siteCode: queryParams.value.siteCode, fromDate: dateRange.value[0], toDate: dateRange.value[1], maxPages: maxPages.value })
-      .then(res => {
-        syncing.value = false
-        const r = res.data || {}
-        const tail = r.truncated ? '（已达页数上限，可能只同步了部分，可增大拉取页数后继续）' : ''
-        proxy.$modal.msgSuccess(`平台${r.platformRows || 0}条，写入${r.writtenRows || 0}条，已处理${r.postedRows || 0}条，待核${r.reviewRows || 0}条${tail}`)
-        handleQuery()
-      }).catch(() => { syncing.value = false })
-  }).catch(() => {})
+  proxy.$modal.confirm('将从 Noon 拉取销售明细，本次不会扣减库存。是否继续？').then(async()=>{
+    const site=queryParams.value.siteCode; syncing.value=true;syncFailed.value=false;syncMessage.value='正在启动同步';const version=++pollVersion
+    try { await startSalesSync({siteCode:site,fromDate:dateRange.value[0],toDate:dateRange.value[1],maxPages:maxPages.value}); await pollProgress(site,version) }
+    catch(e) { syncing.value=false;syncFailed.value=true;syncMessage.value='启动请求失败，请刷新查看同步状态后再重试' }
+  }).catch(()=>{})
 }
+watch(() => queryParams.value.siteCode, () => { clearTimeout(pollTimer); ++pollVersion;syncing.value=false;syncMessage.value='';pollProgress(queryParams.value.siteCode,pollVersion) })
+onUnmounted(() => { ++pollVersion; clearTimeout(pollTimer) })
+pollProgress(queryParams.value.siteCode,pollVersion)
+
 getList()
 </script>

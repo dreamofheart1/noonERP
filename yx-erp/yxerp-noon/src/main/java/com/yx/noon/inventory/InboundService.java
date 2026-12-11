@@ -344,6 +344,19 @@ public class InboundService
         return new PageResult<>(rows,total==null?0:total);
     }
 
+    /** 已确认的期初来源按批次展示；不同商品可能使用不同快照。 */
+    public List<Map<String, Object>> warehouseOpeningSources(long warehouseId)
+    {
+        if (warehouseId <= 0) throw new IllegalArgumentException("仓库编号无效");
+        List<String> sites = jdbc.queryForList("SELECT site_code FROM md_warehouse WHERE id=?", String.class, warehouseId);
+        if (sites.size() != 1) throw new IllegalArgumentException("仓库不存在");
+        String site = guard.requireSite(sites.get(0));
+        return jdbc.queryForList("SELECT p.proposal_no AS proposalNo, p.snapshot_at AS snapshotAt, COUNT(*) AS confirmedCount, MAX(p.confirmed_at) AS lastConfirmedAt, "
+                + "(SELECT MAX(r.id) FROM noon_fbn_sync_run r WHERE r.site_code=p.site_code AND r.captured_at=p.snapshot_at) AS runId "
+                + "FROM noon_opening_proposal p WHERE p.warehouse_id=? AND p.site_code=? AND p.status='CONFIRMED' "
+                + "GROUP BY p.proposal_no,p.snapshot_at,p.site_code ORDER BY p.snapshot_at DESC,p.proposal_no", warehouseId, site);
+    }
+
     /** 兼容旧签名：等价于不按仓库筛选。 */
     public PageResult<LedgerRow> listLedger(String siteCode, int offset, int limit)
     {

@@ -1,5 +1,5 @@
 -- -----------------------------------------------------------------------------
--- M15 Seller Lab 只读查询 · 菜单 3900 段（FBN 库存对比 / Sales 销售明细；ASN 暂缓）
+-- M15 Seller Lab 只读查询 · 菜单 3900 段（FBN 库存快照 / Sales 销售明细；ASN 暂缓）
 -- 幂等插入；权限复用已有点位，不新增权限点。
 -- -----------------------------------------------------------------------------
 
@@ -8,7 +8,7 @@ SELECT 3900, 'Noon官方数据', 0, 9, 'noon-official', NULL, 1, 0, 'M', '0', '0
 WHERE NOT EXISTS (SELECT 1 FROM sys_menu WHERE menu_id = 3900);
 
 INSERT INTO sys_menu (menu_id, menu_name, parent_id, order_num, path, component, is_frame, is_cache, menu_type, visible, status, perms, icon, create_by, create_time, remark)
-SELECT 3910, 'FBN库存对比', 3900, 1, 'fbn-compare', 'noon/sellerlab/fbnCompare/index', 1, 0, 'C', '0', '0', 'noon:masterdata:sku:list', 'list', 'admin', NOW(), '官方FBN库存与系统台账简单对比'
+SELECT 3910, 'FBN库存快照', 3900, 1, 'fbn-compare', 'noon/sellerlab/fbnCompare/index', 1, 0, 'C', '0', '0', 'noon:masterdata:sku:list', 'list', 'admin', NOW(), '官方FBN库存与系统台账简单对比'
 WHERE NOT EXISTS (SELECT 1 FROM sys_menu WHERE menu_id = 3910);
 
 INSERT INTO sys_menu (menu_id, menu_name, parent_id, order_num, path, component, is_frame, is_cache, menu_type, visible, status, perms, icon, create_by, create_time, remark)

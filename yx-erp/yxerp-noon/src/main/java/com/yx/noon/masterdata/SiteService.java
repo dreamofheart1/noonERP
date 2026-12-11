@@ -139,6 +139,7 @@ public class SiteService
         {
             throw MasterDataRules.duplicate(e, "md_site", "uk_store_site", "同一店铺下该站点已存在");
         }
+        if ("ACTIVE".equals(status)) ensureFbnWarehouses(siteCode);
         audit.record(ENTITY, id, "INSERT", null, find(id));
         return id;
     }
@@ -183,6 +184,7 @@ public class SiteService
         {
             throw MasterDataRules.duplicate(e, "md_site", "uk_store_site", "同一店铺下该站点已存在");
         }
+        if ("ACTIVE".equals(status)) ensureFbnWarehouses(existing.siteCode());
         audit.record(ENTITY, id, "UPDATE", existing, find(id));
         return id;
     }
@@ -196,7 +198,70 @@ public class SiteService
         int updated = jdbc.update("UPDATE md_site SET status=? WHERE id=? AND site_code=?",
                 normalized, id, existing.siteCode());
         if (updated == 0) throw new IllegalArgumentException("站点不存在: id=" + id);
+        if ("ACTIVE".equals(normalized)) ensureFbnWarehouses(existing.siteCode());
         audit.record(ENTITY, id, "STATUS", existing, find(id));
+    }
+
+    /** 同站点无论开通多少店铺，始终复用一对独立的系统仓。 */
+    void ensureFbnWarehouses(String site) {
+        jdbc.queryForList("SELECT id FROM md_site WHERE site_code=? ORDER BY id FOR UPDATE",Long.class,site);
+        var existing=jdbc.queryForList("SELECT system_warehouse_id,noon_warehouse_id FROM noon_fbn_ledger_binding WHERE site_code=?",site);
+        if(!existing.isEmpty()) {
+            var binding=existing.get(0);
+            long first=((Number)binding.get("system_warehouse_id")).longValue(), second=((Number)binding.get("noon_warehouse_id")).longValue();
+            Integer valid=jdbc.queryForObject("SELECT COUNT(*) FROM md_warehouse WHERE site_code=? AND id IN (?,?) AND warehouse_type='FBN' AND fulfillment_mode='FBN' AND is_fbn=1 AND status='ACTIVE'",Integer.class,site,first,second);
+            if(first==second || valid==null || valid!=2) throw new IllegalStateException("本站系统仓绑定无效，请先核对仓库设置");
+            return;
+        }
+        String[] codes={"FBN-"+site+"-OFFICIAL","FBN-"+site+"-noon-received"};
+        String[] names={"官方仓-系统入库","官方仓-Noon实收"};
+        long[] ids=new long[2];
+        for(int i=0;i<2;i++) {
+            jdbc.update("INSERT INTO md_warehouse(warehouse_code,site_code,warehouse_name,warehouse_type,fulfillment_mode,is_fbn,status) SELECT ?,?,?,'FBN','FBN',1,'ACTIVE' WHERE NOT EXISTS (SELECT 1 FROM md_warehouse WHERE warehouse_code=? AND site_code=?)",codes[i],site,names[i],codes[i],site);
+            var rows=jdbc.queryForList("SELECT id FROM md_warehouse WHERE warehouse_code=? AND site_code=? AND warehouse_type='FBN' AND fulfillment_mode='FBN' AND is_fbn=1 AND status='ACTIVE'",Long.class,codes[i],site);
+            if(rows.size()!=1) throw new IllegalStateException("系统仓库编码冲突或仓库未启用，请核对");
+            ids[i]=rows.get(0);
+        }
+        if(ids[0]==ids[1]) throw new IllegalStateException("系统入库仓和 Noon 实收仓不能相同");
+        jdbc.update("INSERT INTO noon_fbn_ledger_binding(site_code,system_warehouse_id,noon_warehouse_id) VALUES(?,?,?)",site,ids[0],ids[1]);
+    }
+
+    /** 仅供埃及空站点测试；业务数据或额外仓库存在时整体回滚。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteTestSite(long id) {
+        SiteRow site=lockExisting(id);
+        guard.requireAdministrator();
+        if(!"EG".equals(site.siteCode())) throw new IllegalArgumentException("仅可删除埃及测试站点");
+        Integer sites=jdbc.queryForObject("SELECT COUNT(*) FROM md_site WHERE site_code='EG'",Integer.class);
+        if(sites==null || sites!=1) throw new IllegalArgumentException("埃及站点存在其他店铺，请先核对");
+        var bindings=jdbc.queryForList("SELECT system_warehouse_id,noon_warehouse_id FROM noon_fbn_ledger_binding WHERE site_code='EG' FOR UPDATE");
+        if(bindings.size()!=1) throw new IllegalArgumentException("测试站点的两座系统仓未正确绑定");
+        long first=((Number)bindings.get(0).get("system_warehouse_id")).longValue();
+        long second=((Number)bindings.get(0).get("noon_warehouse_id")).longValue();
+        Integer count=jdbc.queryForObject("SELECT COUNT(*) FROM md_warehouse WHERE site_code='EG'",Integer.class);
+        if(first==second || count==null || count!=2) throw new IllegalArgumentException("测试站点存在额外仓库，请先处理");
+        Boolean hasBusiness=jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<Boolean>) connection -> {
+            var meta=connection.getMetaData(); String quote=meta.getIdentifierQuoteString();
+            if(quote==null || quote.isBlank()) quote="";
+            try(var columns=meta.getColumns(connection.getCatalog(),connection.getSchema(),"%","%")) {
+                while(columns.next()) {
+                    String table=columns.getString("TABLE_NAME"), col=columns.getString("COLUMN_NAME");
+                    if(!"site_code".equalsIgnoreCase(col) || java.util.Set.of("md_site","md_warehouse","noon_fbn_ledger_binding","sys_user_site").contains(table.toLowerCase(java.util.Locale.ROOT))) continue;
+                    String qt=quote+table.replace(quote,quote+quote)+quote, qc=quote+col.replace(quote,quote+quote)+quote;
+                    try(var p=connection.prepareStatement("SELECT COUNT(*) FROM "+qt+" WHERE "+qc+"=?")) {
+                        p.setString(1,"EG"); try(var rs=p.executeQuery()) { if(rs.next() && rs.getLong(1)>0) return true; }
+                    }
+                }
+            }
+            return false;
+        });
+        if(Boolean.TRUE.equals(hasBusiness)) throw new IllegalArgumentException("埃及测试站点已有业务记录，请先核对");
+        // 事务内先解除绑定，复用普通仓库删除的库存与单据引用检查；失败自动回滚绑定。
+        jdbc.update("DELETE FROM noon_fbn_ledger_binding WHERE site_code='EG'");
+        WarehouseService warehouses=new WarehouseService(jdbc,guard,audit);
+        warehouses.delete(first); warehouses.delete(second);
+        if(jdbc.update("DELETE FROM md_site WHERE id=? AND site_code='EG'",id)!=1) throw new IllegalStateException("删除测试站点失败");
+        audit.record(ENTITY,id,"DELETE",site,null);
     }
 
     private SiteRow find(long id)

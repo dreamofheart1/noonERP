@@ -166,6 +166,8 @@ public class ReturnDispositionService
             throw invalid(in.salReturnId(), grade, "RETURN_NOT_REVERSED",
                     "该退货单尚未红冲原 SALE 消耗层，禁止先处置（防 COGS 双计），请先执行退货红冲");
         long reversedQty = layers.stream().mapToLong(ReversalLayer::qty).sum();
+        if (layers.stream().anyMatch(layer -> layer.amount() == null))
+            throw new IllegalArgumentException("退货原销售成本待补，请补齐成本后处理退货");
         BigDecimal reversedAmount = layers.stream().map(ReversalLayer::amount)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 

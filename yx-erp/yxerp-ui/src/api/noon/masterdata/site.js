@@ -26,3 +26,5 @@ export function updateSite(id, data) {
 export function changeSiteStatus(id, status) {
   return request({ url: BASE + '/' + id + '/status', method: 'post', params: { status } })
 }
+
+export function deleteTestSite(id) { return request({ url: BASE + '/' + id + '/delete-test', method: 'post', timeout: 120000 }) }

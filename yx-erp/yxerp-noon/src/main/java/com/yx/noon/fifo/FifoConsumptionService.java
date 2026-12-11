@@ -296,7 +296,7 @@ public class FifoConsumptionService
         {
             Batch batch = batchById.get(e.getKey());
             int take = e.getValue();
-            java.math.BigDecimal amount = batch.unitCost().multiply(java.math.BigDecimal.valueOf(take));
+            java.math.BigDecimal amount = batch.unitCost() == null ? null : batch.unitCost().multiply(java.math.BigDecimal.valueOf(take));
             KeyHolder generated = new GeneratedKeyHolder();
             jdbc.update(connection -> {
                 PreparedStatement ps = connection.prepareStatement(

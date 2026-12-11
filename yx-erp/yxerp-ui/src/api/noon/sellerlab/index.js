@@ -2,6 +2,10 @@ import request from '@/utils/request'
 
 const BASE = '/noon/sellerlab'
 
+export function previewNoonHistory(siteCode) {
+  return request({ url: BASE + '/history-rebuild/preview', method: 'get', params: { siteCode }, timeout: 600000 })
+}
+
 // 手动同步 FBN 库存快照
 export function syncFbnInventory(siteCode) {
   return request({ url: BASE + '/fbn-inventory/sync', method: 'post', params: { siteCode } })
@@ -14,7 +18,7 @@ export function listFbnCompare(query) {
 
 // 手动同步 Sales 销售明细
 export function syncSalesItems(query) {
-  return request({ url: BASE + '/sales/sync', method: 'post', params: query })
+  return request({ url: BASE + '/sales/sync', method: 'post', params: query, timeout: 600000 })
 }
 
 // Sales 明细列表（item_nr 编号，站点去重）
@@ -87,10 +91,18 @@ export function bindFbnWarehouse(siteCode, warehouseId) {
   return request({ url: BASE + '/fbn-warehouse/bind', method: 'post', params: { siteCode, warehouseId } })
 }
 
-export function listFbnSystemOnly(siteCode) {
-  return request({ url: BASE + '/fbn-inventory/system-only', method: 'get', params: { siteCode } })
+export function listFbnSystemOnly(siteCode, runId) {
+  return request({ url: BASE + '/fbn-inventory/system-only', method: 'get', params: { siteCode, runId } })
 }
 
 export function confirmOpeningLine(query) {
   return request({ url: BASE + '/opening/confirm-line', method: 'post', params: query })
 }
+
+export function listFbnRuns(query) { return request({ url: BASE + '/fbn-inventory/runs', method: 'get', params: query }) }
+export function listFbnRunItems(query) { return request({ url: BASE + '/fbn-inventory/run-items', method: 'get', params: query }) }
+
+export function confirmOpeningLines(data) { return request({ url: BASE + '/opening/confirm-lines', method: 'post', data, timeout: 120000 }) }
+
+export function startSalesSync(query) { return request({ url: BASE + '/sales/start', method:'post', params:query }) }
+export function salesSyncProgress(siteCode) { return request({ url: BASE + '/sales/progress', method:'get', params:{siteCode} }) }

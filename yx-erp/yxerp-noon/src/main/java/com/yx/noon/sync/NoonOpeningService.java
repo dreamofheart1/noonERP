@@ -57,7 +57,7 @@ public class NoonOpeningService
         if (completedRuns == null || completedRuns == 0)
             throw new IllegalArgumentException("截止日前没有完整库存快照，请先同步并选择有效日期");
 
-        List<Long> openingBindings = jdbc.queryForList("SELECT b.warehouse_id FROM noon_fbn_warehouse_binding b JOIN md_warehouse w ON w.id=b.warehouse_id AND w.site_code=b.site_code WHERE b.site_code=? AND w.is_fbn=1 AND w.status='ACTIVE'", Long.class, site);
+        List<Long> openingBindings = jdbc.queryForList("SELECT b.noon_warehouse_id FROM noon_fbn_ledger_binding b JOIN md_warehouse w ON w.id=b.noon_warehouse_id AND w.site_code=b.site_code WHERE b.site_code=? AND w.is_fbn=1 AND w.status='ACTIVE'", Long.class, site);
         if (openingBindings.size() != 1) throw new IllegalStateException("请先绑定启用的 FBN 虚拟仓");
         Long openingWarehouse = openingBindings.get(0);
         // Serialize generation and confirmation for this warehouse, so a timeout retry can reuse the original proposal.
@@ -82,7 +82,7 @@ public class NoonOpeningService
                 + "MAX(CASE WHEN x.warehouse_id=? THEN x.updated_at ELSE NULL END) system_updated_at,"
                 + "COUNT(CASE WHEN x.warehouse_id<>? THEN 1 END) other_ledger_rows,"
                 + "COUNT(CASE WHEN x.qty_in_transit>0 THEN 1 END) transit_rows "
-                + "FROM inv_stock_ledger x JOIN md_warehouse w ON w.id=x.warehouse_id AND w.site_code=x.site_code AND w.is_fbn=1 WHERE x.site_code=? GROUP BY x.sku_id) l ON l.sku_id=pm.sku_id "
+                + "FROM inv_stock_ledger x JOIN md_warehouse w ON w.id=x.warehouse_id AND w.site_code=x.site_code AND w.is_fbn=1 WHERE x.site_code=? AND x.warehouse_id<>(SELECT system_warehouse_id FROM noon_fbn_ledger_binding WHERE site_code=x.site_code) GROUP BY x.sku_id) l ON l.sku_id=pm.sku_id "
                 + "LEFT JOIN (SELECT i.sku_id,COUNT(*) sold_count FROM noon_sales_link z JOIN sal_order_item i ON i.id=z.sal_order_item_id WHERE z.site_code=? GROUP BY i.sku_id) s ON s.sku_id=pm.sku_id ORDER BY f.partner_sku";
         String skuFilter = partnerSkuFilter == null || partnerSkuFilter.isBlank() ? null : partnerSkuFilter.trim();
         List<Map<String,Object>> rows=jdbc.queryForList(sql,site,site,asOfDate,skuFilter,skuFilter,site,site,
@@ -183,7 +183,7 @@ public class NoonOpeningService
         if (proposalNo == null || proposalNo.isBlank() || partnerSku == null || partnerSku.isBlank()
                 || operator == null || operator.isBlank() || targetSaleable < 0 || targetNonSaleable < 0)
             throw new IllegalArgumentException("期初确认参数无效");
-        List<Long> bindings = jdbc.queryForList("SELECT b.warehouse_id FROM noon_fbn_warehouse_binding b JOIN md_warehouse w ON w.id=b.warehouse_id AND w.site_code=b.site_code WHERE b.site_code=? AND w.is_fbn=1 AND w.status='ACTIVE'", Long.class, site);
+        List<Long> bindings = jdbc.queryForList("SELECT b.noon_warehouse_id FROM noon_fbn_ledger_binding b JOIN md_warehouse w ON w.id=b.noon_warehouse_id AND w.site_code=b.site_code WHERE b.site_code=? AND w.is_fbn=1 AND w.status='ACTIVE'", Long.class, site);
         if (bindings.size() != 1) throw new IllegalStateException("请先绑定启用的 FBN 虚拟仓");
         long warehouseId = bindings.get(0);
         jdbc.queryForList("SELECT id FROM md_warehouse WHERE id=? AND site_code=? FOR UPDATE", warehouseId, site);
@@ -199,7 +199,7 @@ public class NoonOpeningService
         int pTotal = jdbc.queryForObject("SELECT COUNT(*) FROM md_partner_sku WHERE site_code=? AND business_model='noon' AND partner_sku=?", Integer.class, site, partnerSku);
         int skuTotal = jdbc.queryForObject("SELECT COUNT(*) FROM md_partner_sku WHERE site_code=? AND business_model='noon' AND sku_id=?", Integer.class, site, skuId);
         if (pCount != 1 || pTotal != 1 || skuTotal != 1) throw new IllegalStateException("商品映射有歧义或已变化，请先核对");
-        int elsewhere = jdbc.queryForObject("SELECT COUNT(*) FROM inv_stock_ledger l JOIN md_warehouse w ON w.id=l.warehouse_id WHERE l.sku_id=? AND l.site_code=? AND w.site_code=? AND w.is_fbn=1 AND w.id<>?", Integer.class, skuId, site, site, warehouseId);
+        int elsewhere = jdbc.queryForObject("SELECT COUNT(*) FROM inv_stock_ledger l JOIN md_warehouse w ON w.id=l.warehouse_id WHERE l.sku_id=? AND l.site_code=? AND w.site_code=? AND w.is_fbn=1 AND w.id<>? AND w.id<>(SELECT system_warehouse_id FROM noon_fbn_ledger_binding WHERE site_code=l.site_code)", Integer.class, skuId, site, site, warehouseId);
         if (elsewhere > 0) throw new IllegalStateException("其他 FBN 仓有库存记录，请先核对是否重复旧货");
         List<Map<String, Object>> ledger = jdbc.queryForList("SELECT id,qty_available,qty_unsellable,updated_at FROM inv_stock_ledger WHERE sku_id=? AND warehouse_id=? AND site_code=? FOR UPDATE", skuId, warehouseId, site);
         if (ledger.size() > 1) throw new IllegalStateException("库存台账重复，请先核对");
@@ -223,8 +223,6 @@ public class NoonOpeningService
             throw new IllegalArgumentException("确认数量小于已有库存，请先核对并通过库存调整处理");
         if (unitCostCny != null && unitCostCny.signum() <= 0)
             throw new IllegalArgumentException("单位成本必须大于零");
-        if (availableDelta > 0 && unitCostCny == null)
-            throw new IllegalArgumentException("新增可售库存需填写该商品真实人民币单位成本；未知先不建账");
         if (availableDelta > 0)
             jdbc.update("INSERT INTO inv_batch(batch_no,sku_id,warehouse_id,site_code,received_at,qty_in,qty_remaining,unit_cost,currency,fx_rate,source_type,status) VALUES(?,?,?,?,?,?,?,?, 'CNY',1,'ADJUSTMENT','OPEN')",
                     "OPEN:" + proposal.get("id"), skuId, warehouseId, site, proposal.get("snapshot_at"), availableDelta, availableDelta, unitCostCny);
@@ -236,6 +234,17 @@ public class NoonOpeningService
         String detail = "{\"skuId\":" + skuId + ",\"beforeSaleable\":" + availableBefore + ",\"beforeNonSaleable\":" + unavailableBefore + ",\"targetSaleable\":" + targetSaleable + ",\"targetNonSaleable\":" + targetNonSaleable + "}";
         jdbc.update("INSERT INTO noon_opening_audit(proposal_no,site_code,action,operator,detail_json) VALUES(?,?,'CONFIRM',?,?)", proposalNo, site, operator, detail);
         return 1;
+    }
+
+    /** 批量确认同一站点批次，任一商品失败时整批回滚。 */
+    @Transactional(rollbackFor = Exception.class)
+    public int confirmLines(String site, String proposalNo, String operator, List<OpeningConfirmItem> items) {
+        if(items==null || items.isEmpty() || items.size()>200) throw new IllegalArgumentException("请选择 1 至 200 条期初建议");
+        var keys=new java.util.HashSet<String>();
+        for(var item:items) if(item==null || item.partnerSku()==null || !keys.add(item.partnerSku())) throw new IllegalArgumentException("商品不能为空或重复");
+        int count=0;
+        for(var item:items) count+=confirmLine(site,proposalNo,item.partnerSku(),operator,item.expectedCurrentSaleable(),item.expectedCurrentNonSaleable(),item.targetSaleable(),item.targetNonSaleable(),item.unitCostCny());
+        return count;
     }
 
     /** 用户确认后建账：需显式 proposalNo、站点、操作人、unitCost；成本为 null 拒绝（不造零成本）。 */
@@ -255,7 +264,7 @@ public class NoonOpeningService
         if (pending.isEmpty()) return 0;
         if (pending.size() != 1)
             throw new IllegalStateException("当前确认只能填写一个成本；多商品期初需逐商品核对成本后再建账");
-        List<Long> bindings = jdbc.queryForList("SELECT b.warehouse_id FROM noon_fbn_warehouse_binding b JOIN md_warehouse w ON w.id=b.warehouse_id AND w.site_code=b.site_code WHERE b.site_code=? AND w.is_fbn=1 AND w.status='ACTIVE'", Long.class, site);
+        List<Long> bindings = jdbc.queryForList("SELECT b.noon_warehouse_id FROM noon_fbn_ledger_binding b JOIN md_warehouse w ON w.id=b.noon_warehouse_id AND w.site_code=b.site_code WHERE b.site_code=? AND w.is_fbn=1 AND w.status='ACTIVE'", Long.class, site);
         if (bindings.size() != 1) throw new IllegalStateException("站点须先绑定启用的 FBN 虚拟仓，暂不能建期初");
         long warehouseId = bindings.get(0);
         for (Map<String, Object> proposal : pending)
@@ -270,7 +279,7 @@ public class NoonOpeningService
                 throw new IllegalStateException("商品映射有歧义或已变化，请先核对");
             Integer existing = jdbc.queryForObject(
                     "SELECT COUNT(*) FROM inv_stock_ledger l JOIN md_warehouse w ON w.id=l.warehouse_id "
-                            + "WHERE l.sku_id=? AND l.site_code=? AND w.site_code=? AND w.is_fbn=1",
+                            + "WHERE l.sku_id=? AND l.site_code=? AND w.site_code=? AND w.is_fbn=1 AND w.id<>(SELECT system_warehouse_id FROM noon_fbn_ledger_binding WHERE site_code=l.site_code)",
                     Integer.class, sku.longValue(), site, site);
             if (existing != null && existing > 0)
                 throw new IllegalStateException("已有 FBN 库存记录，须先核对期初重叠，暂不能追加建账");

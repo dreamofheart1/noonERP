@@ -465,6 +465,8 @@ public class StocktakeService
     private WeightedCost requireWeightedOpenCost(StocktakeHead head, long skuId, long warehouseId, String siteCode,
                                                  int gain)
     {
+        Integer unknown=jdbc.queryForObject("SELECT COUNT(*) FROM inv_batch WHERE sku_id=? AND warehouse_id=? AND status=? AND qty_remaining>0 AND unit_cost IS NULL",Integer.class,skuId,warehouseId,BATCH_OPEN);
+        if(unknown!=null && unknown>0) throw zeroCostGain(head,skuId,warehouseId,siteCode,gain,"存在待补成本批次");
         List<OpenCost> rows = jdbc.query("SELECT currency,SUM(qty_remaining) AS qty,SUM(qty_remaining*unit_cost) AS cost "
                         + "FROM inv_batch WHERE sku_id=? AND warehouse_id=? AND status=? AND qty_remaining>0 "
                         + "GROUP BY currency",

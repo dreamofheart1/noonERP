@@ -34,7 +34,7 @@
       <el-table-column label="站点" align="center" prop="siteCode" width="80" />
       <el-table-column label="入库量" align="center" prop="qtyIn" width="90" />
       <el-table-column label="剩余量" align="center" prop="qtyRemaining" width="90" />
-      <el-table-column label="单位成本" align="center" prop="unitCost" width="110" />
+      <el-table-column label="单位成本" align="center" prop="unitCost" width="110"><template #default="scope">{{ scope.row.unitCost == null ? '待补' : scope.row.unitCost }}</template></el-table-column>
       <el-table-column label="状态" align="center" prop="status" width="100">
         <template #default="scope">
           <el-tag :type="scope.row.status === 'OPEN' ? 'success' : 'info'">{{ scope.row.status }}</el-tag>

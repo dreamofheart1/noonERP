@@ -378,6 +378,10 @@ class AsnServiceTest
         long wh=newWarehouse("WH-GRN-SRC","AE","LOCAL",0,"ACTIVE");
         long fbn=newWarehouse("WH-GRN-FBN","AE","FBN",1,"ACTIVE");
         long sku=newSku("SKU-GRN","ACTIVE");
+        long noon=newWarehouse("WH-GRN-NOON","AE","FBN",1,"ACTIVE");
+        jdbc.execute("CREATE TABLE noon_fbn_ledger_binding(site_code VARCHAR PRIMARY KEY,system_warehouse_id BIGINT,noon_warehouse_id BIGINT)");
+        jdbc.execute("CREATE TABLE noon_fbn_receipt_posting(platform_asn_id BIGINT PRIMARY KEY,system_asn_id BIGINT,site_code VARCHAR,warehouse_id BIGINT,snapshot_hash VARCHAR,result_json CLOB)");
+        jdbc.update("INSERT INTO noon_fbn_ledger_binding VALUES('AE',?,?)",fbn,noon);
         newBatch(sku,wh,"AE","B:GRN",7,"12.0000",LocalDateTime.of(2026,6,1,9,0));
         seedLedger(sku,wh,"AE",7);
         jdbc.update("INSERT INTO md_partner_sku VALUES('AE',?,'P-GRN','noon','ACTIVE')",sku);
@@ -402,7 +406,7 @@ class AsnServiceTest
         jdbc.update("INSERT INTO noon_asn_receipt_review(id,platform_asn_id,site_code,status,snapshot_hash) VALUES(1,1,'AE','PENDING',?)",hash);
         tx.execute(status->{
             AsnResult reviewed=receipt.receiveReviewed("AE","N1",java.util.Map.of("P-GRN","PLATFORM"));
-            assertFalse(reviewed.replayed()); assertEquals(5,ledgerAvailable(sku,fbn));
+            assertFalse(reviewed.replayed()); assertEquals(5,ledgerAvailable(sku,noon));
             assertEquals("APPROVED",jdbc.queryForObject("SELECT status FROM noon_asn_receipt_review WHERE id=1",String.class));
             status.setRollbackOnly(); return null;
         });
@@ -410,15 +414,15 @@ class AsnServiceTest
         jdbc.update("DELETE FROM noon_asn_receipt_review WHERE platform_asn_id=1");
         jdbc.update("UPDATE noon_asn_platform SET items_json=? WHERE id=1",json);
         AsnResult result=tx.execute(status->receipt.receive("AE","N1"));
-        assertFalse(result.replayed()); assertEquals(5,ledgerAvailable(sku,fbn)); assertEquals(0,ledgerInTransit(sku,fbn));
+        assertFalse(result.replayed()); assertEquals(5,ledgerAvailable(sku,noon)); assertEquals(7,ledgerInTransit(sku,fbn));
         assertTrue(tx.execute(status->receipt.receive("AE","N1")).replayed());
-        assertEquals(5,ledgerAvailable(sku,fbn)); assertEquals(1,count("inv_stock_move where change_type='ASN_IN'"));
+        assertEquals(5,ledgerAvailable(sku,noon)); assertEquals(1,count("inv_stock_move where change_type='ASN_IN'"));
         jdbc.update("UPDATE noon_asn_platform SET items_json=? WHERE id=1",json.replace("\"qty_received\":5", "\"qty_received\":6"));
         var reviews=new com.yx.noon.sync.AsnReceiptReviewService(jdbc,guard,links);
         assertEquals(Boolean.TRUE,tx.execute(status->reviews.assess("AE","N1")));
         assertEquals("PENDING",jdbc.queryForObject("SELECT status FROM noon_asn_receipt_review WHERE platform_asn_id=1",String.class));
         assertThrows(IllegalArgumentException.class,()->tx.execute(status->receipt.receive("AE","N1")));
-        assertEquals(5,ledgerAvailable(sku,fbn));
+        assertEquals(5,ledgerAvailable(sku,noon));
     }
 
     @Test

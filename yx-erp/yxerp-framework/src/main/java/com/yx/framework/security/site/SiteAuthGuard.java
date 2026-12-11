@@ -18,7 +18,7 @@ import com.yx.system.mapper.SysUserSiteMapper;
 public class SiteAuthGuard
 {
     // 当前已确认站点。扩站须同步主数据、此清单及权限测试；不支持通配符。
-    public static final List<String> SUPPORTED_SITES = List.of("AE", "SA");
+    public static final List<String> SUPPORTED_SITES = List.of("AE", "SA", "EG");
 
     private final SysUserSiteMapper mapper;
 

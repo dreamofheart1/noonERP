@@ -11,8 +11,10 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class PlatformAsnReceiptService {
  private final JdbcTemplate jdbc; private final SiteAuthGuard guard;
- private final PlatformAsnLinkService links; private final AsnService asn;
- public PlatformAsnReceiptService(JdbcTemplate jdbc,SiteAuthGuard guard,PlatformAsnLinkService links,AsnService asn){this.jdbc=jdbc;this.guard=guard;this.links=links;this.asn=asn;}
+ private final PlatformAsnLinkService links; private final AsnService asn; private final NoonWarehousePostingService posting;
+ @org.springframework.beans.factory.annotation.Autowired
+ public PlatformAsnReceiptService(JdbcTemplate jdbc,SiteAuthGuard guard,PlatformAsnLinkService links,AsnService asn,NoonWarehousePostingService posting){this.jdbc=jdbc;this.guard=guard;this.links=links;this.asn=asn;this.posting=posting;}
+ public PlatformAsnReceiptService(JdbcTemplate jdbc,SiteAuthGuard guard,PlatformAsnLinkService links,AsnService asn){this(jdbc,guard,links,asn,new NoonWarehousePostingService(jdbc,asn));}
  @Transactional(rollbackFor=Exception.class)
  public AsnResult receive(String site,String nr){
   guard.requireSite(NoonSellerLabClient.requireSite(site));
@@ -25,19 +27,19 @@ public class PlatformAsnReceiptService {
   String snapshotHash=AsnReceiptReviewService.sha256(AsnReceiptReviewService.stableEvidence(raw));
   List<Map<String,Object>> prior=jdbc.queryForList("SELECT status,snapshot_hash FROM noon_asn_receipt_review WHERE platform_asn_id=? AND site_code=? FOR UPDATE",platformId,site);
   if(!prior.isEmpty() && "PENDING".equals(prior.get(0).get("status"))) throw new IllegalArgumentException("该 ASN 存在待核事项，请先处理");
-  AsnResult previous=asn.resultOf(requestId);
+  AsnResult previous=posting.previous(platformId,asnId,site);
   if(previous!=null){
    if(!Long.valueOf(asnId).equals(previous.asnId()) || !"RECEIVE".equals(previous.action())) throw new IllegalStateException("原收货记录与关联单据不一致，请核对");
    if(prior.size()!=1 || !snapshotHash.equals(prior.get(0).get("snapshot_hash"))) throw new IllegalArgumentException("入库后平台明细发生变化，请核对");
    return previous;
   }
+  if(!prior.isEmpty() && ("AUTO_POSTED".equals(prior.get(0).get("status")) || "APPROVED".equals(prior.get(0).get("status")))) throw new IllegalArgumentException("该单据曾按旧流程入库，请先核对，避免重复入账");
   try {
    var doc=new com.fasterxml.jackson.databind.ObjectMapper().readTree(raw);
    if(doc==null || !doc.path("declaredSinglePage").asBoolean(false)) throw new IllegalArgumentException("申报明细分页尚未确认，请核对后处理");
   } catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalArgumentException("平台明细格式异常，请重新获取",e);}
-  List<AsnReceiptMatcher.Match> matches=links.receiptMatches(site,nr);
-  List<AsnReceiveLine> lines=matches.stream().map(m->new AsnReceiveLine(m.asnItemId(),m.received(),requestId)).toList();
-  AsnResult result=asn.receive(new AsnReceiveInput(asnId,requestId,null,lines));
+  List<AsnReceiptMatcher.Match> matches=links.receiptMatchesIndependent(site,nr,null);
+  AsnResult result=posting.post(platformId,asnId,site,snapshotHash,matches);
   jdbc.update("INSERT INTO noon_asn_receipt_review(platform_asn_id,site_code,snapshot_hash,status,reason,created_at,updated_at) VALUES(?,?,?,'AUTO_POSTED','正常收货已入库',CURRENT_TIMESTAMP(3),CURRENT_TIMESTAMP(3)) ON DUPLICATE KEY UPDATE snapshot_hash=VALUES(snapshot_hash),status='AUTO_POSTED',reason=VALUES(reason),updated_at=CURRENT_TIMESTAMP(3)",platformId,site,snapshotHash);
   return result;
  }
@@ -67,10 +69,9 @@ public class PlatformAsnReceiptService {
   }
   if(required.isEmpty() || !required.equals(decisions.keySet())) throw new IllegalArgumentException("请逐项选择异常商品的入库依据");
   String requestId="NOONGRN_"+platformId;
-  if(asn.resultOf(requestId)!=null) throw new IllegalArgumentException("该 ASN 已入库，请勿重复审核");
-  var matches=links.receiptMatchesReviewed(site,nr,decisions);
-  var lines=matches.stream().map(m->new AsnReceiveLine(m.asnItemId(),m.received(),requestId)).toList();
-  AsnResult result=asn.receive(new AsnReceiveInput(asnId,requestId,null,lines));
+  if(posting.previous(platformId,asnId,site)!=null) throw new IllegalArgumentException("该 ASN 已入库，请勿重复审核");
+  var matches=links.receiptMatchesIndependent(site,nr,decisions);
+  AsnResult result=posting.post(platformId,asnId,site,actualHash,matches);
   try {
    String decisionJson=new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(decisions);
    int changed=jdbc.update("UPDATE noon_asn_receipt_review SET status='APPROVED',decision_json=?,reviewed_by=?,reviewed_at=CURRENT_TIMESTAMP(3),updated_at=CURRENT_TIMESTAMP(3) WHERE id=? AND status='PENDING'",decisionJson,actor,((Number)review.get(0).get("id")).longValue());

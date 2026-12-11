@@ -54,6 +54,18 @@ public class NoonSellerLabController
         return AjaxResult.success(service.syncFbnInventory(siteCode));
     }
 
+    private com.yx.noon.sync.NoonSalesSyncTaskService salesSyncTask;
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setSalesSyncTask(com.yx.noon.sync.NoonSalesSyncTaskService task) { this.salesSyncTask=task; }
+    @PreAuthorize("@ss.hasPermi('noon:masterdata:sku:save')")
+    @PostMapping("/sales/start")
+    public AjaxResult startSales(@RequestParam String siteCode,@RequestParam String fromDate,@RequestParam String toDate,@RequestParam(defaultValue="5") int maxPages) {
+        return AjaxResult.success(salesSyncTask.start(siteCode,fromDate,toDate,maxPages));
+    }
+    @PreAuthorize("@ss.hasPermi('noon:masterdata:sku:save')")
+    @GetMapping("/sales/progress")
+    public AjaxResult salesProgress(@RequestParam String siteCode) { return AjaxResult.success(salesSyncTask.progress(siteCode)); }
+
     @PreAuthorize("@ss.hasPermi('noon:masterdata:sku:save')")
     @PostMapping("/sales/sync")
     public AjaxResult syncSales(@RequestParam(defaultValue = "AE") String siteCode,
@@ -61,9 +73,8 @@ public class NoonSellerLabController
                                 @RequestParam(defaultValue = "5") int maxPages)
     {
         guard.requireSite(NoonSellerLabClient.requireSite(siteCode));
-        var sync=service.syncSales(siteCode, fromDate, toDate, maxPages);
-        var links=salesRefreshService.refresh(siteCode);
-        return AjaxResult.success(java.util.Map.of("siteCode",sync.siteCode(),"kind",sync.kind(),"platformRows",sync.platformRows(),"writtenRows",sync.writtenRows(),"truncated",sync.truncated(),"postedRows",links.stream().filter(x->"POSTED".equals(x.decision())).count(),"reviewRows",links.stream().filter(x->"NEEDS_REVIEW".equals(x.decision()) || "NO_ORDER_LINK".equals(x.decision())).count()));
+        var result=salesSyncTask.runScheduled(siteCode,fromDate,toDate,maxPages);
+        return AjaxResult.success(java.util.Map.of("siteCode",siteCode,"kind","SALES","platformRows",result.platformRows(),"writtenRows",result.writtenRows(),"truncated",result.truncated(),"postedRows",result.postedRows(),"reviewRows",result.reviewRows()));
     }
 
     @PreAuthorize("@ss.hasPermi('noon:masterdata:sku:save')")
@@ -93,17 +104,29 @@ public class NoonSellerLabController
     @PreAuthorize("@ss.hasPermi('noon:masterdata:sku:list')")
     @GetMapping("/fbn-inventory/compare")
     public AjaxResult compare(@RequestParam(defaultValue = "AE") String siteCode,
+                              @RequestParam(required = false) Long runId,
                               @RequestParam(defaultValue = "0") int offset,
                               @RequestParam(defaultValue = "50") int limit)
     {
-        return AjaxResult.success(service.compare(siteCode, offset, Math.min(Math.max(limit, 1), 200)));
+        return AjaxResult.success(service.compare(siteCode, runId, offset, Math.min(Math.max(limit, 1), 200)));
+    }
+
+    @PreAuthorize("@ss.hasPermi('noon:masterdata:sku:list')")
+    @GetMapping("/fbn-inventory/runs")
+    public AjaxResult fbnRuns(@RequestParam(defaultValue="AE") String siteCode, @RequestParam(defaultValue="0") int offset, @RequestParam(defaultValue="20") int limit) {
+        return AjaxResult.success(service.fbnRuns(siteCode,offset,Math.min(Math.max(limit,1),200)));
+    }
+    @PreAuthorize("@ss.hasPermi('noon:masterdata:sku:list')")
+    @GetMapping("/fbn-inventory/run-items")
+    public AjaxResult fbnRunItems(@RequestParam String siteCode, @RequestParam long runId, @RequestParam(defaultValue="0") int offset, @RequestParam(defaultValue="20") int limit) {
+        return AjaxResult.success(service.fbnRunItems(siteCode,runId,offset,Math.min(Math.max(limit,1),200)));
     }
 
     @PreAuthorize("@ss.hasPermi('noon:masterdata:sku:list')")
     @GetMapping("/fbn-inventory/system-only")
-    public AjaxResult systemOnlyInventory(@RequestParam(defaultValue = "AE") String siteCode)
+    public AjaxResult systemOnlyInventory(@RequestParam(defaultValue = "AE") String siteCode, @RequestParam(required = false) Long runId)
     {
-        return AjaxResult.success(service.systemOnlyInventory(siteCode));
+        return AjaxResult.success(service.systemOnlyInventory(siteCode,runId));
     }
 
     @PreAuthorize("@ss.hasPermi('noon:sales:order:list')")
@@ -165,6 +188,14 @@ public class NoonSellerLabController
         String operator = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication().getName();
         return AjaxResult.success(openingService.confirmLine(siteCode, proposalNo, partnerSku, operator,
                 expectedCurrentSaleable, expectedCurrentNonSaleable, targetSaleable, targetNonSaleable, unitCostCny));
+    }
+
+    public record OpeningBatchInput(String siteCode, String proposalNo, java.util.List<com.yx.noon.sync.OpeningConfirmItem> items) {}
+    @PreAuthorize("@ss.hasPermi('noon:masterdata:sku:save')")
+    @PostMapping("/opening/confirm-lines")
+    public AjaxResult confirmOpeningLines(@org.springframework.web.bind.annotation.RequestBody OpeningBatchInput input) {
+        String operator=org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication().getName();
+        return AjaxResult.success(openingService.confirmLines(input.siteCode(),input.proposalNo(),operator,input.items()));
     }
 
     @PreAuthorize("@ss.hasPermi('noon:masterdata:sku:save')")

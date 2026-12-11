@@ -60,6 +60,10 @@ public class SiteController
         return AjaxResult.success();
     }
 
+    @PreAuthorize("@ss.hasPermi('noon:masterdata:site:status')")
+    @PostMapping("/{id}/delete-test")
+    public AjaxResult deleteTest(@PathVariable long id) { service.deleteTestSite(id); return AjaxResult.success(); }
+
     @ExceptionHandler(IllegalArgumentException.class)
     public AjaxResult invalidInput(IllegalArgumentException e) { return AjaxResult.error(400, e.getMessage()); }
 

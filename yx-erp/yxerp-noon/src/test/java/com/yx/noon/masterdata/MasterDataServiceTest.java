@@ -83,6 +83,45 @@ class MasterDataServiceTest
     }
 
     @Test
+    void activeEgyptSiteCreatesTwoProtectedWarehousesAndOrdinaryWarehouseCanBeDeleted() {
+        login(1L);
+        long store=newStore("EG-STORE","Egypt Test");
+        long egypt=siteService.save(new SiteInput("EG",store,"Egypt","EGP",null,"Africa/Cairo",null));
+        siteService.ensureFbnWarehouses("EG");
+        siteService.ensureFbnWarehouses("EG");
+        assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM md_warehouse WHERE site_code='EG'",Integer.class));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM noon_fbn_ledger_binding WHERE site_code='EG' AND system_warehouse_id<>noon_warehouse_id",Integer.class));
+        siteService.deleteTestSite(egypt);
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM md_warehouse WHERE site_code='EG'",Integer.class));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM md_site WHERE site_code='EG'",Integer.class));
+        siteService.save(new SiteInput("AE",store,"UAE","AED",null,null,null));
+        var rows=warehouseService.list("AE",0,20);
+        assertThrows(IllegalArgumentException.class,()->warehouseService.delete(rows.get(0).id()));
+        long wh=warehouseService.save(new WarehouseInput("AE-EXTRA","AE","Extra","LOCAL","FBN",false,null));
+        warehouseService.delete(wh);
+        assertEquals(2,warehouseService.list("AE",0,20).size());
+        long store2=newStore("AE-SECOND","Second");
+        siteService.save(new SiteInput("AE",store2,"UAE","AED",null,null,null));
+        assertEquals(2,warehouseService.list("AE",0,20).size());
+        long used=warehouseService.save(new WarehouseInput("AE-USED","AE","Used","LOCAL","FBN",false,null));
+        jdbc.execute("CREATE TABLE inv_stock_ledger (warehouse_id BIGINT, qty_available INT)");
+        jdbc.update("INSERT INTO inv_stock_ledger VALUES(?,1)",used);
+        assertThrows(IllegalArgumentException.class,()->warehouseService.delete(used));
+    }
+
+    @Test
+    void egyptSiteWithBusinessDataCannotBeDeleted() {
+        login(1L);
+        long store=newStore("EG-USED","Egypt Test");
+        long site=siteService.save(new SiteInput("EG",store,"Egypt","EGP",null,"Africa/Cairo",null));
+        jdbc.execute("CREATE TABLE test_eg_business(id BIGINT,site_code VARCHAR(16))");
+        jdbc.update("INSERT INTO test_eg_business VALUES(1,'EG')");
+        assertThrows(IllegalArgumentException.class,()->siteService.deleteTestSite(site));
+        assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM md_warehouse WHERE site_code='EG'",Integer.class));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM noon_fbn_ledger_binding WHERE site_code='EG'",Integer.class));
+    }
+
+    @Test
     void spuGroupsMixWithSinglesAndPreserveSkuOrder()
     {
         login(1L);
@@ -231,7 +270,7 @@ class MasterDataServiceTest
         WarehouseRow row = warehouseService.get(wh);
         assertEquals("FBN", row.fulfillmentMode());
         assertTrue(row.isFbn());
-        assertEquals(1, warehouseService.list("AE", 0, 10).size());
+        assertEquals(3, warehouseService.list("AE", 0, 10).size());
 
         long mapping = partnerSkuService.save(new PartnerSkuInput("P-SKU-1", skuId, "AE", null,
                 "OFFER-1", "6291041500213", null));
@@ -656,10 +695,10 @@ class MasterDataServiceTest
                 new WarehouseQuery("WH-A", null, null)).rows(), WarehouseRow::id));
 
         login(2L); // 仅 AE
-        assertEquals(5, warehouseService.list(null, 0, 10, null).total(), "普通用户只统计授权站点");
+        assertEquals(7, warehouseService.list(null, 0, 10, null).total(), "普通用户只统计授权站点");
         assertEquals(0, warehouseService.list(null, 0, 10,
                 new WarehouseQuery(null, "SA", null)).total(), "条件站点不在授权内即零行");
-        assertEquals(5, warehouseService.list("AE", 0, 10,
+        assertEquals(7, warehouseService.list("AE", 0, 10,
                 new WarehouseQuery(null, "AE", null)).total(), "重复站点条件不冲突");
 
         login(3L);
@@ -830,6 +869,7 @@ class MasterDataServiceTest
                 + "fulfillment_mode varchar(24) not null default 'FBN', is_fbn tinyint not null default 0, "
                 + "status varchar(16) not null default 'ACTIVE', created_at timestamp(3) not null default current_timestamp(3), "
                 + "constraint uk_wh_code unique(warehouse_code, site_code))");
+        jdbc.execute("create table noon_fbn_ledger_binding(site_code varchar(16) primary key, system_warehouse_id bigint, noon_warehouse_id bigint)");
         jdbc.execute("create table md_sku (id bigint auto_increment primary key, sku_code varchar(64) not null, "
                 + "spu_id varchar(64), name_en varchar(512), name_ar varchar(512), category_code varchar(64), "
                 + "hs_code varchar(32), origin_country varchar(32), brand varchar(128), image_url varchar(512), spec_json varchar(4000), "

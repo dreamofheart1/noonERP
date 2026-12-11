@@ -1,20 +1,13 @@
 <template>
   <div class="app-container">
     <el-alert type="warning" :closable="false" show-icon>
-      期初与联动：生成建议只读取平台快照、不建账；只有你查看后显式确认并填写真实成本才建期初批次。
-      成本未知不得填 0，未匹配/重叠项只标注不自动抵扣。不可售期初目前只记录数量，成本与后续处理仍待完善。扫描销售时，符合期初和订单条件的送达商品可能扣减库存；退货缺平台重新入仓且可售证据时保持待核、不加库存。
+      期初与联动：生成建议只读取平台快照、不建账；只有你查看后显式确认才建期初批次。
+      成本可以留空，留空表示待补，不按零成本计算；未匹配/重叠项只标注不自动抵扣。不可售期初目前只记录数量，成本与后续处理仍待完善。扫描销售时，符合期初和订单条件的送达商品可能扣减库存；退货缺平台重新入仓且可售证据时保持待核、不加库存。
     </el-alert>
 
     <el-tabs v-model="active" style="margin-top:12px">
       <el-tab-pane label="期初建议" name="opening">
-        <el-alert type="info" :closable="false" title="每个站点将 Noon FBN 仓汇总对应一个 ERP 虚拟仓；绑定不改变库存，绑定后变更需先核对历史库存。" />
-        <div style="margin:12px 0">
-          <el-button @click="loadWarehouses">查看站点 FBN 仓</el-button>
-          <el-select v-model="warehouseId" placeholder="选择 ERP 虚拟仓" style="width:250px;margin:0 8px">
-            <el-option v-for="w in warehouses" :key="w.id" :label="`${w.warehouse_name || w.warehouse_code} (${w.warehouse_code})${w.bound ? ' 已绑定' : ''}`" :value="w.id" :disabled="w.status !== 'ACTIVE'" />
-          </el-select>
-          <el-button @click="bindWarehouse" v-hasPermi="['noon:masterdata:warehouse:save']">绑定站点虚拟仓</el-button>
-        </div>
+        <el-alert type="info" :closable="false" title="期初写入本站的官方仓-Noon实收；系统入库仓独立记录采购和送仓。" />
         <el-alert type="info" :closable="false" title="按所选日期之前最近一次已同步的平台库存快照建立期初；实际起点以列表中的平台快照时间为准。没有对应历史快照时，不能用当前库存代替。" />
         <el-form :inline="true" style="margin-top:12px">
           <el-form-item label="站点">
@@ -25,7 +18,9 @@
           <el-form-item label="截止日期"><el-date-picker v-model="form.asOfDate" type="date" value-format="YYYY-MM-DD" /></el-form-item>
           <el-form-item><el-button type="primary" icon="Search" :loading="loading" @click="gen">生成建议(只读)</el-button></el-form-item>
         </el-form>
-        <el-table :data="proposals" border v-loading="loading">
+        <div style="margin: 10px 0"><el-button type="primary" :disabled="!selectedRows.length" :loading="batchLoading" @click="confirmBatch" v-hasPermi="['noon:masterdata:sku:save']">批量确认建账</el-button></div>
+        <el-table :data="proposals" border v-loading="loading" @selection-change="selectedRows = $event">
+          <el-table-column type="selection" width="55" :selectable="row => row.status === 'PENDING'" />
           <el-table-column label="Partner SKU" prop="partnerSku" />
           <el-table-column label="可售" prop="qtySaleable" align="center" />
           <el-table-column label="不可售" prop="qtyNonSaleable" align="center" />
@@ -37,7 +32,7 @@
           <el-table-column label="重叠/待核项" prop="overlapNote" show-overflow-tooltip />
           <el-table-column label="确认可售" width="150"><template #default="s"><el-input-number v-model="s.row.targetSaleable" :min="0" :precision="0" /></template></el-table-column>
           <el-table-column label="确认不可售" width="150"><template #default="s"><el-input-number v-model="s.row.targetNonSaleable" :min="0" :precision="0" /></template></el-table-column>
-          <el-table-column label="新增可售单位成本（人民币）" width="180"><template #default="s"><el-input-number v-model="s.row.unitCostCny" :min="0.0001" :precision="4" placeholder="真实成本" /></template></el-table-column>
+          <el-table-column label="新增可售单位成本（人民币）" width="180"><template #default="s"><el-input-number v-model="s.row.unitCostCny" :min="0.0001" :precision="4" placeholder="可留空，待补" /></template></el-table-column>
           <el-table-column label="状态" prop="status" width="100" align="center" />
           <el-table-column label="操作" width="100"><template #default="s"><el-button link type="primary" :disabled="s.row.status !== 'PENDING'" @click="confirmLine(s.row)" v-hasPermi="['noon:masterdata:sku:save']">确认建账</el-button></template></el-table-column>
         </el-table>
@@ -79,13 +74,13 @@
 </template>
 
 <script setup name="NoonOpening">
-import { genOpeningProposal, confirmOpeningLine, refreshSalesLink, listReturnEvidence, listOpeningUnfinished, listFbnWarehouses, bindFbnWarehouse } from '@/api/noon/sellerlab'
+import { genOpeningProposal, confirmOpeningLine, confirmOpeningLines, refreshSalesLink, listReturnEvidence, listOpeningUnfinished } from '@/api/noon/sellerlab'
 const { proxy } = getCurrentInstance()
 const active = ref('opening')
 const loading = ref(false)
 const proposals = ref([])
-const warehouses = ref([])
-const warehouseId = ref(null)
+const selectedRows = ref([])
+const batchLoading = ref(false)
 const unfinished = ref([])
 const unfinishedTruncated = ref(false)
 const links = ref([])
@@ -104,16 +99,6 @@ function gen() {
     if (proposals.value.length) proxy.$modal.msgSuccess('建议已生成（未建账），请核对重叠项')
     else proxy.$modal.msgWarning('本次快照没有匹配商品，请核对快照日期与商品筛选')
   }).catch(() => { loading.value = false })
-}
-function loadWarehouses() {
-  const site = form.value.siteCode
-  listFbnWarehouses(site).then(res => { if (site === form.value.siteCode) warehouses.value = res.data || [] })
-}
-function bindWarehouse() {
-  if (!warehouseId.value) { proxy.$modal.msgWarning('请选择 ERP 虚拟仓'); return }
-  proxy.$modal.confirm('确认绑定当前站点的虚拟仓？此操作不调整库存，绑定后变更须先核对历史库存。').then(() => {
-    return bindFbnWarehouse(form.value.siteCode, warehouseId.value).then(() => { proxy.$modal.msgSuccess('绑定成功'); loadWarehouses() })
-  }).catch(() => {})
 }
 function loadUnfinished() {
   if (!form.value.asOfDate) { proxy.$modal.msgWarning('请先选择截止日期'); return }
@@ -134,10 +119,21 @@ function confirmLine(row) {
     return confirmOpeningLine(params).then(() => { row.status = 'CONFIRMED'; proxy.$modal.msgSuccess('该商品期初已确认') })
   }).catch(() => {})
 }
+function confirmBatch() {
+  const rows = selectedRows.value.slice()
+  if (!rows.length) return
+  if (rows.some(row => row.targetSaleable == null || row.targetNonSaleable == null)) { proxy.$modal.msgWarning('请填写所选商品的确认数量'); return }
+  const items=rows.map(row => ({ partnerSku:row.partnerSku, expectedCurrentSaleable:row.systemSaleable, expectedCurrentNonSaleable:row.systemNonSaleable, targetSaleable:row.targetSaleable, targetNonSaleable:row.targetNonSaleable, unitCostCny:row.unitCostCny }))
+  proxy.$modal.confirm(`确认所选 ${rows.length} 个商品的期初库存？成本留空会标为待补。`).then(async()=>{
+    batchLoading.value=true
+    try { await confirmOpeningLines({siteCode:form.value.siteCode,proposalNo:form.value.proposalNo,items}); rows.forEach(row=>{row.status='CONFIRMED'});selectedRows.value=[];proxy.$modal.msgSuccess('批量确认成功') }
+    finally { batchLoading.value=false }
+  }).catch(()=>{})
+}
 function doRefreshLink() {
   refreshSalesLink(form.value.siteCode).then(res => { links.value = res.data || []; active.value = 'salesLink' })
 }
 function loadReturns() { listReturnEvidence(form.value.siteCode).then(res => { returns.value = res.data || [] }) }
 watch(active, v => { if (v === 'returns') loadReturns() })
-watch(() => [form.value.siteCode, form.value.asOfDate], () => { unfinished.value = []; unfinishedTruncated.value = false; proposals.value = []; links.value = []; returns.value = []; warehouses.value = []; warehouseId.value = null })
+watch(() => [form.value.siteCode, form.value.asOfDate], () => { unfinished.value = []; unfinishedTruncated.value = false; proposals.value = []; links.value = []; returns.value = [] })
 </script>

@@ -122,5 +122,5 @@ CREATE TABLE IF NOT EXISTS noon_m2_audit_log (
   after_json    JSON         COMMENT '变更后行快照；含 DB 生成列',
   changed_at    DATETIME(3)  NOT NULL COMMENT '业务时刻（UTC+8）',
   KEY idx_entity (entity_type, entity_id, changed_at),
-  CONSTRAINT chk_m2_audit_action CHECK (action IN ('INSERT','UPDATE','STATUS'))
+  CONSTRAINT chk_m2_audit_action CHECK (action IN ('INSERT','UPDATE','STATUS','DELETE'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='M2 主数据变更审计（append-only）';
