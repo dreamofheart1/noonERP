@@ -29,3 +29,12 @@ export function changeWarehouseStatus(id, status) {
 
 // 删除未使用的普通仓库
 export function deleteWarehouse(id) { return request({ url: BASE + '/' + id + '/delete', method: 'post', timeout: 60000 }) }
+
+const books = '/noon/inventory/books'
+export const bookApi = {
+  list: siteCode => request({ url: books, params: { siteCode } }),
+  create: data => request({ url: books, method: 'post', data, timeout: 180000 }),
+  compare: (id, snapshotId) => request({ url: books + '/' + id, params: { snapshotId }, timeout: 60000 }),
+  refresh: id => request({ url: books + '/' + id + '/refresh', method: 'post', timeout: 180000 }),
+  remove: id => request({ url: books + '/' + id, method: 'delete' })
+}

@@ -3,6 +3,7 @@
   <el-alert :title="`当前站点：${siteLabel} · 仓库绑定站点与履约模式；创建后站点/履约模式不可变`" type="info" :closable="false" show-icon style="margin-bottom: 12px" />
   <el-alert title="FBN 官方仓在此仅为系统内部记录（warehouse_type=FBN、is_fbn=1），用于采购直发入仓的库存归属；不代表已在 Noon 平台创建仓库或预约入仓。" type="warning" :closable="false" show-icon style="margin-bottom: 12px" />
 
+    <InventoryBooks ref="bookDialog" :sites="siteOptions" @changed="getList" />
     <el-form :model="queryParams" ref="queryRef" :inline="true" v-show="showSearch" label-width="110px">
         <el-form-item label="仓库编码" prop="warehouseCode">
           <el-input v-model="queryParams.warehouseCode" placeholder="请输入仓库编码" clearable style="width:200px" @keyup.enter="handleQuery" />
@@ -22,6 +23,7 @@
       </el-form-item>
     </el-form>
     <el-row :gutter="10" class="mb8">
+      <el-col :span="1.5"><el-button plain type="primary" @click="bookDialog.show(queryParams.siteCode)">实收账本</el-button></el-col>
       <el-col :span="1.5"><el-button type="primary" plain icon="Plus" @click="handleAdd" v-hasPermi="['noon:masterdata:warehouse:save']">新增</el-button></el-col>
       <el-col :span="1.5"><el-button type="success" plain icon="Edit" :disabled="single" @click="handleUpdate" v-hasPermi="['noon:masterdata:warehouse:save']">修改</el-button></el-col>
       <el-col :span="1.5"><el-button type="warning" plain icon="Close" :disabled="single" @click="handleDisable" v-hasPermi="['noon:masterdata:warehouse:status']">停用</el-button></el-col>
@@ -69,7 +71,12 @@
       <template v-if="!form.id && createKind === 'noon'">
         <el-form-item label="站点" prop="siteCode"><el-select v-model="form.siteCode" placeholder="请选择站点" style="width:100%"><el-option v-for="s in siteOptions" :key="s.value" :label="s.label" :value="s.value" /></el-select></el-form-item>
         <el-form-item label="建账起点"><el-radio-group v-model="openingMode"><el-radio value="zero">从零开始</el-radio><el-radio value="snapshot">选择库存快照</el-radio></el-radio-group></el-form-item>
-        <el-alert :closable="false" type="warning" show-icon :title="openingMode === 'zero' ? '从零建仓仍在开发，可先试算阿联酋站历史数据，暂不能创建仓库。' : '按快照创建独立实收仓仍在开发，暂不能创建仓库。'" />
+        <el-form-item label="仓库编码" prop="warehouseCode"><el-input v-model="form.warehouseCode" maxlength="64" /></el-form-item>
+        <el-form-item label="仓库名称"><el-input v-model="form.warehouseName" maxlength="256" /></el-form-item>
+        <el-form-item v-if="openingMode === 'snapshot'" label="期初快照">
+          <SnapshotPicker v-model="snapshotId" :site="form.siteCode" placeholder="请选择期初快照" />
+        </el-form-item>
+        <el-alert :closable="false" type="warning" title="创建独立试算仓。正常实收增加、已送达销售扣减，暂不计退货及其他调整。仓库保持停用，请在实收账本中更新和对账。" />
         <el-form-item v-if="openingMode === 'zero'" style="margin-top:16px"><el-button :loading="previewLoading" :disabled="form.siteCode !== 'AE'" @click="previewHistory">试算历史数据</el-button></el-form-item>
         <div v-if="preview" class="preview-summary">已入仓 ASN {{ preview.asnCount }} 张 · FBN 已送达 {{ preview.salesCount }} 件 · 待核 {{ preview.issues.length }} 项
           <el-alert type="info" :closable="false" title="仅供核对：按正常实收减去已送达试算，尚未计入退货或其他库存调整，不会创建仓库或修改库存。" />
@@ -120,7 +127,7 @@
       </el-form>
       <template #footer>
         <div class="dialog-footer">
-          <el-button type="primary" :disabled="!form.id && createKind === 'noon'" @click="submitForm">确 定</el-button>
+          <el-button type="primary" :loading="creating" @click="submitForm">确 定</el-button>
           <el-button @click="cancel">取 消</el-button>
         </div>
       </template>
@@ -131,7 +138,10 @@
 <script setup name="Warehouse">
 import { useRouter } from "vue-router"
 import { useSiteScope } from "@/composables/useSiteScope"
-import { listWarehouse, getWarehouse, addWarehouse, updateWarehouse, changeWarehouseStatus, deleteWarehouse } from "@/api/noon/masterdata/warehouse"
+import InventoryBooks from './InventoryBooks.vue'
+import SnapshotPicker from './SnapshotPicker.vue'
+const bookDialog = ref(), snapshotId = ref(), creating = ref(false)
+import { bookApi, listWarehouse, getWarehouse, addWarehouse, updateWarehouse, changeWarehouseStatus, deleteWarehouse } from "@/api/noon/masterdata/warehouse"
 import { previewNoonHistory } from "@/api/noon/sellerlab"
 const { proxy } = getCurrentInstance()
 const router = useRouter()
@@ -167,7 +177,7 @@ const data = reactive({
   }
 })
 const { queryParams, form, rules } = toRefs(data)
-watch(() => [form.value.siteCode, openingMode.value, createKind.value], () => { preview.value=null })
+watch(() => [form.value.siteCode, openingMode.value, createKind.value], () => { preview.value=null; snapshotId.value=null })
 const { siteFilter, siteLabel, siteOptions } = useSiteScope(() => {
   queryParams.value.siteCode = siteFilter.value || null
   queryParams.value.pageNum = 1
@@ -211,9 +221,22 @@ function handleUpdate(row) {
   getWarehouse(_id).then(res => { form.value = res.data || {}; open.value = true; title.value = "修改仓库" })
 }
 function submitForm() {
-  if (!form.value.id && createKind.value === 'noon') return
   proxy.$refs["warehouseRef"].validate(valid => {
     if (!valid) return
+    if (!form.value.id && createKind.value === 'noon') {
+      if (creating.value) return
+      const { siteCode, warehouseCode, warehouseName } = form.value
+      const snapshotRunId = openingMode.value === 'snapshot' ? snapshotId.value : null
+      if (openingMode.value === 'snapshot' && !snapshotRunId) return proxy.$modal.msgWarning('请选择期初快照')
+      creating.value = true
+      bookApi.create({ siteCode, warehouseCode, warehouseName, snapshotRunId, openingMode: openingMode.value.toUpperCase() })
+        .then(() => {
+          open.value = false
+          getList()
+          bookDialog.value.show(siteCode)
+        }).finally(() => { creating.value = false })
+      return
+    }
     const op = form.value.id != null ? updateWarehouse(form.value.id, form.value) : addWarehouse(form.value)
     op.then(() => { proxy.$modal.msgSuccess("操作成功"); open.value = false; getList() })
   })

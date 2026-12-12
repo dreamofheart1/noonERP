@@ -146,6 +146,7 @@ public class WarehouseService
     {
         WarehouseRow existing = lockExisting(id);
         guard.requireSite(existing.siteCode());
+        requireOrdinaryWarehouse(existing);
         String siteCode = MasterDataRules.siteCode("siteCode", in.siteCode());
         guard.requireSite(siteCode);
         requireActiveSite(siteCode);
@@ -183,6 +184,7 @@ public class WarehouseService
     {
         WarehouseRow existing = lockExisting(id);
         guard.requireSite(existing.siteCode());
+        requireOrdinaryWarehouse(existing);
         String normalized = MasterDataRules.status(status);
         int updated = jdbc.update("UPDATE md_warehouse SET status=? WHERE id=? AND fulfillment_mode=?",
                 normalized, id, existing.fulfillmentMode());
@@ -239,6 +241,15 @@ public class WarehouseService
         WarehouseRow row = find(id);
         if (row == null) throw new IllegalArgumentException("仓库不存在: id=" + id);
         return row;
+    }
+
+    private void requireOrdinaryWarehouse(WarehouseRow row) {
+        if (!Boolean.TRUE.equals(row.isFbn()) || !"INACTIVE".equals(row.status())) return;
+        Integer exists = jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.tables "
+                + "WHERE table_schema=DATABASE() AND table_name='noon_inventory_book'", Integer.class);
+        if (exists != null && exists > 0 && jdbc.queryForObject(
+                "SELECT COUNT(*) FROM noon_inventory_book WHERE warehouse_id=?", Integer.class, row.id()) > 0)
+            throw new IllegalArgumentException("独立试算仓不能修改或启用，请在实收账本中管理");
     }
 
     private WarehouseRow lockExisting(long id)
