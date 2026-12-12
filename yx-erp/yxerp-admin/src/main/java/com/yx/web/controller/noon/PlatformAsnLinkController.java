@@ -1,6 +1,8 @@
 package com.yx.web.controller.noon;
 import com.yx.common.core.domain.AjaxResult;
 import com.yx.noon.sync.PlatformAsnFetchService;
+import com.yx.noon.sync.AsnInventoryConfirmation;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.yx.noon.sync.PlatformAsnBindInput;
 import com.yx.noon.sync.PlatformAsnLinkService;
 import com.yx.noon.sync.PlatformAsnReceiptService;
@@ -16,7 +18,8 @@ public class PlatformAsnLinkController {
  private final PlatformAsnReceiptService receipt;
  private final AsnReceiptReviewService reviews;
  private final PlatformAsnFetchService fetcher;
- public PlatformAsnLinkController(PlatformAsnLinkService service,PlatformAsnReceiptService receipt,AsnReceiptReviewService reviews,PlatformAsnFetchService fetcher){this.service=service;this.receipt=receipt;this.reviews=reviews;this.fetcher=fetcher;}
+ private final AsnInventoryConfirmation confirmations;
+ public PlatformAsnLinkController(PlatformAsnLinkService service,PlatformAsnReceiptService receipt,AsnReceiptReviewService reviews,PlatformAsnFetchService fetcher,AsnInventoryConfirmation confirmations){this.service=service;this.receipt=receipt;this.reviews=reviews;this.fetcher=fetcher;this.confirmations=confirmations;}
  @PreAuthorize("@ss.hasPermi('noon:inventory:asn:list')")
  @GetMapping("/detail") public AjaxResult detail(@RequestParam String siteCode,@RequestParam String platformAsnNr){return AjaxResult.success(service.detail(siteCode,platformAsnNr));}
  @PreAuthorize("@ss.hasPermi('noon:inventory:asn:list')")
@@ -42,5 +45,16 @@ public class PlatformAsnLinkController {
  @GetMapping("/preview") public AjaxResult preview(@RequestParam String siteCode,@RequestParam String platformAsnNr,@RequestParam long firstLegId){return AjaxResult.success(service.preview(siteCode,platformAsnNr,firstLegId));}
  @PreAuthorize("@ss.hasPermi('noon:inventory:asn:create')")
  @PostMapping("/bind") public AjaxResult bind(@RequestBody PlatformAsnBindInput in){return AjaxResult.success(service.bind(in));}
+ @PreAuthorize("@ss.hasPermi('noon:inventory:asn:list')")
+ @GetMapping("/inventory-confirmation")
+ public AjaxResult confirmation(@RequestParam String siteCode,@RequestParam String platformAsnNr) throws JsonProcessingException {
+  return AjaxResult.success(confirmations.detail(siteCode,platformAsnNr));
+ }
+ @PreAuthorize("@ss.hasPermi('noon:inventory:asn:receive')")
+ @PostMapping("/inventory-confirmation")
+ public AjaxResult confirm(@RequestBody AsnInventoryConfirmation.Request request) throws JsonProcessingException {
+  confirmations.confirm(request);
+  return AjaxResult.success();
+ }
  @ExceptionHandler(IllegalArgumentException.class) public AjaxResult bad(IllegalArgumentException e){return AjaxResult.error(400,e.getMessage());}
 }

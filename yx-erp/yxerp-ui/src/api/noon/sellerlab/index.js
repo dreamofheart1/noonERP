@@ -106,3 +106,11 @@ export function confirmOpeningLines(data) { return request({ url: BASE + '/openi
 
 export function startSalesSync(query) { return request({ url: BASE + '/sales/start', method:'post', params:query }) }
 export function salesSyncProgress(siteCode) { return request({ url: BASE + '/sales/progress', method:'get', params:{siteCode} }) }
+
+export function getAsnInventoryConfirmation(params) {
+  return request({ url: '/noon/sellerlab/asn-link/inventory-confirmation', method: 'get', params })
+}
+
+export function confirmAsnInventory(data) {
+  return request({ url: '/noon/sellerlab/asn-link/inventory-confirmation', method: 'post', data })
+}

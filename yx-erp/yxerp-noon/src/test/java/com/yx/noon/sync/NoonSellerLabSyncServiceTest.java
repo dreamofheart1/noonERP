@@ -251,6 +251,9 @@ class NoonSellerLabSyncServiceTest
     void asnStatusFiltersAcrossPagesAndRespectsSites()
     {
         jdbc.execute("create table noon_asn_platform(id bigint primary key,site_code varchar(8),platform_asn_nr varchar(128),status varchar(128),dst_warehouse_code varchar(128),expected_qty int,qty_received int,qty_putaway int,platform_updated_at timestamp,items_json clob)");
+        jdbc.execute("create table noon_asn_inventory_confirmation(platform_asn_id bigint primary key,confirmed_rows varchar(1000))");
+        jdbc.update("insert into noon_asn_inventory_confirmation values (3,?)", "[{\"confirmed\":30},{\"confirmed\":2}]");
+        jdbc.update("insert into noon_asn_inventory_confirmation values (2,?)", "[{\"confirmed\":0}]");
         jdbc.execute("create table noon_platform_asn_binding(platform_asn_id bigint,first_leg_id bigint,asn_id bigint)");
         jdbc.execute("create table log_first_leg(id bigint,shipment_no varchar(64))");
         jdbc.execute("create table log_asn(id bigint,asn_no varchar(64))");
@@ -260,6 +263,9 @@ class NoonSellerLabSyncServiceTest
         jdbc.update("update noon_asn_platform set items_json=? where id=3", "{\"declared\":[],\"fetchedAt\":\"2026-12-11T00:00:00Z\"}");
         assertEquals(2,service.listAsnStatuses("AE").size());
         assertEquals(2,service.listAsn("AE",0,1,"ASN_STATUS_INBOUNDED").total());
+        assertEquals(32L, service.listAsn("AE",0,1,"ASN_STATUS_INBOUNDED").rows().get(0).confirmedQty());
+        org.junit.jupiter.api.Assertions.assertNull(service.listAsn("AE",1,1,"ASN_STATUS_INBOUNDED").rows().get(0).confirmedQty());
+        assertEquals(0L, service.listAsn("AE",0,1,"ASN_STATUS_CANCELED").rows().get(0).confirmedQty());
         assertEquals("C",service.listAsn("AE",0,1,"ASN_STATUS_INBOUNDED").rows().get(0).platformAsnNr());
         org.junit.jupiter.api.Assertions.assertTrue(service.listAsn("AE",0,1,"ASN_STATUS_INBOUNDED").rows().get(0).detailsFetched());
         org.junit.jupiter.api.Assertions.assertFalse(service.listAsn("AE",1,1,"ASN_STATUS_INBOUNDED").rows().get(0).detailsFetched());

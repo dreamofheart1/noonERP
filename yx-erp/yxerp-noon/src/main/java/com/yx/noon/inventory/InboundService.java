@@ -336,12 +336,42 @@ public class InboundService
         String q=keyword==null?"":keyword.trim();
         if(q.length()>128) throw new IllegalArgumentException("搜索内容过长");
         String term="%"+q.replace("!","!!").replace("%","!%").replace("_","!_")+"%";
+        Integer hasBookTable = jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.tables "
+                + "WHERE table_schema=DATABASE() AND table_name='noon_inventory_book'", Integer.class);
+        if (hasBookTable != null && hasBookTable > 0) {
+            var books = jdbc.queryForList("SELECT book_id FROM noon_inventory_book WHERE warehouse_id=? AND site_code=?",
+                    Long.class, warehouseId, site);
+            if (!books.isEmpty()) return inventoryBookStock(books.get(0), site, q, term, offset, size);
+        }
         String where=" FROM inv_stock_ledger l LEFT JOIN md_sku s ON s.id=l.sku_id WHERE l.warehouse_id=? AND l.site_code=? AND (?='' OR s.sku_code LIKE ? ESCAPE '!' OR s.name_en LIKE ? ESCAPE '!' OR s.name_ar LIKE ? ESCAPE '!')";
         Object[] args={warehouseId,site,q,term,term,term};
         Long total=jdbc.queryForObject("SELECT COUNT(*)"+where,Long.class,args);
         List<WarehouseStockRow> rows=jdbc.query("SELECT l.sku_id,s.sku_code,s.name_en,s.name_ar,s.image_url,l.qty_available,l.qty_in_transit,l.qty_reserved,l.qty_unsellable"+where+" ORDER BY s.sku_code,l.sku_id LIMIT ? OFFSET ?",
                 (rs,i)->new WarehouseStockRow(rs.getLong("sku_id"),rs.getString("sku_code"),rs.getString("name_en"),rs.getString("name_ar"),rs.getString("image_url"),rs.getInt("qty_available"),rs.getInt("qty_in_transit"),rs.getInt("qty_reserved"),rs.getInt("qty_unsellable")),warehouseId,site,q,term,term,term,size,offset);
         return new PageResult<>(rows,total==null?0:total);
+    }
+
+    private PageResult<WarehouseStockRow> inventoryBookStock(long bookId, String site, String keyword,
+            String term, int offset, int size) {
+        String from = """
+                 FROM noon_inventory_book b
+                 JOIN JSON_TABLE(JSON_KEYS(b.quantities), '$[*]' COLUMNS (partner_sku VARCHAR(256) PATH '$')) j ON TRUE
+                 LEFT JOIN md_partner_sku p ON p.site_code=b.site_code AND p.business_model='noon'
+                    AND BINARY p.partner_sku=BINARY j.partner_sku
+                 LEFT JOIN md_sku s ON s.id=p.sku_id
+                 WHERE b.book_id=? AND b.site_code=? AND
+                    (?='' OR j.partner_sku LIKE ? ESCAPE '!' OR s.sku_code LIKE ? ESCAPE '!'
+                     OR s.name_en LIKE ? ESCAPE '!' OR s.name_ar LIKE ? ESCAPE '!')
+                """;
+        Long total = jdbc.queryForObject("SELECT COUNT(*)" + from, Long.class, bookId, site, keyword, term, term, term, term);
+        var rows = jdbc.query("""
+                SELECT p.sku_id,j.partner_sku,s.name_en,s.name_ar,COALESCE(NULLIF(p.image_url,''),s.image_url) AS image_url,
+                    CAST(JSON_UNQUOTE(JSON_EXTRACT(b.quantities,CONCAT('$.',JSON_QUOTE(j.partner_sku)))) AS SIGNED) AS qty
+                """ + from + " ORDER BY j.partner_sku, BINARY j.partner_sku LIMIT ? OFFSET ?",
+                (rs, i) -> new WarehouseStockRow(rs.getObject("sku_id", Long.class), rs.getString("partner_sku"),
+                        rs.getString("name_en"), rs.getString("name_ar"), rs.getString("image_url"),
+                        rs.getInt("qty"), null, null, null), bookId, site, keyword, term, term, term, term, size, offset);
+        return new PageResult<>(rows, total == null ? 0 : total);
     }
 
     /** 已确认的期初来源按批次展示；不同商品可能使用不同快照。 */

@@ -41,7 +41,7 @@ public class InventoryBookService {
         String site = NoonSellerLabClient.requireSite(siteCode);
         guard.requireSite(site);
         return jdbc.queryForList("""
-                SELECT b.book_id,b.opening_snapshot_id,b.status,b.calculated_at,
+                SELECT b.book_id,b.warehouse_id,b.opening_snapshot_id,b.status,b.calculated_at,
                        JSON_LENGTH(b.issues) AS issue_count,w.warehouse_code,w.warehouse_name
                 FROM noon_inventory_book b JOIN md_warehouse w ON w.id=b.warehouse_id AND w.site_code=b.site_code
                 WHERE b.site_code=? ORDER BY b.book_id DESC

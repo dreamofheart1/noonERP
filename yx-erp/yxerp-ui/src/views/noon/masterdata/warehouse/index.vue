@@ -145,7 +145,14 @@ import { bookApi, listWarehouse, getWarehouse, addWarehouse, updateWarehouse, ch
 import { previewNoonHistory } from "@/api/noon/sellerlab"
 const { proxy } = getCurrentInstance()
 const router = useRouter()
-function viewStock(row) { router.push(`/noon-masterdata/warehouse-stock/${row.id}`) }
+async function findInventoryBook(row) {
+  if (!row.isFbn || row.status !== 'INACTIVE') return
+  const { data } = await bookApi.list(row.siteCode)
+  return data.find(book => String(book.warehouse_id) === String(row.id))
+}
+function viewStock(row) {
+  router.push(`/noon-masterdata/warehouse-stock/${row.id}`)
+}
 const warehouseList = ref([])
 const open = ref(false)
 const loading = ref(true)
@@ -244,7 +251,20 @@ function submitForm() {
 function handleStatus(row, status) {
   changeWarehouseStatus(row.id, status).then(() => { proxy.$modal.msgSuccess("操作成功"); getList() })
 }
-function handleDelete(row) { proxy.$modal.confirm(`确定删除仓库“${row.warehouseName || row.warehouseCode}”？`).then(() => deleteWarehouse(row.id)).then(() => { proxy.$modal.msgSuccess("已删除"); getList() }).catch(() => {}) }
+async function handleDelete(row) {
+  const book = await findInventoryBook(row)
+  const name = row.warehouseName || row.warehouseCode
+  const message = book ? `确定删除实收仓“${name}”及其全部账本库存和明细？` : `确定删除仓库“${name}”？`
+  try {
+    await proxy.$modal.confirm(message)
+  } catch {
+    return
+  }
+  if (book) await bookApi.remove(book.book_id)
+  else await deleteWarehouse(row.id)
+  proxy.$modal.msgSuccess("已删除")
+  getList()
+}
 function handleDisable() { const id = ids.value[0]; if (id) changeWarehouseStatus(id, 'INACTIVE').then(() => { proxy.$modal.msgSuccess("已停用"); getList() }) }
 function handleEnable() { const id = ids.value[0]; if (id) changeWarehouseStatus(id, 'ACTIVE').then(() => { proxy.$modal.msgSuccess("已启用"); getList() }) }
 getList()

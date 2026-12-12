@@ -10,7 +10,7 @@ class InventoryBookAsnSourceTest {
  @Test void excludesRejectedAndFlagsMissingTimezone() {
   var db=mock(JdbcTemplate.class);
   String doc="{\"declaredSinglePage\":true,\"declared\":[{\"partner_sku\":\"S\",\"sku\":\"N\",\"qty\":3}],\"received\":[{\"partner_sku\":\"S\",\"sku\":\"N\",\"id_partner_asn_received_line\":1,\"qty_received\":1,\"created_at\":\"2026-01-01T00:00:00Z\",\"reject_reason_code\":null,\"reject_reasons\":[]},{\"partner_sku\":\"S\",\"sku\":\"N\",\"id_partner_asn_received_line\":2,\"qty_received\":1,\"created_at\":\"2026-01-01 00:00:00\",\"reject_reason_code\":null,\"reject_reasons\":[]},{\"partner_sku\":\"S\",\"sku\":\"N\",\"id_partner_asn_received_line\":3,\"qty_received\":1,\"reject_reason_code\":\"DAMAGED\",\"reject_reasons\":[]}]}";
-  when(db.queryForList(anyString(),eq("AE"))).thenReturn(List.of(Map.of("platform_asn_nr","A","items_json",doc)));
+  when(db.queryForList(anyString(),eq("AE"))).thenReturn(List.of(Map.of("platform_asn_nr","A","items_json",doc,"confirmed_rows","[{\"partnerSku\":\"S\",\"sku\":\"N\",\"confirmed\":2}]")));
   var result=new InventoryBookAsnSource(db,mock(SiteAuthGuard.class)).load("AE");
   assertEquals(1,result.events().size());assertEquals(1,result.events().get(0).change());assertEquals(1,result.issues().size());
  }

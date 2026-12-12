@@ -19,16 +19,28 @@ public class NoonHistoryRebuildPreviewService {
   String site=NoonSellerLabClient.requireSite(siteCode);guard.requireSite(site);
   if(!"AE".equals(site))throw new IllegalArgumentException("当前从零试算仅支持阿联酋站");
   var data=new TreeMap<String,Quantities>();var issues=new ArrayList<Issue>();
-  var asns=jdbc.queryForList("SELECT platform_asn_nr,items_json FROM noon_asn_platform WHERE site_code=? AND status='ASN_STATUS_INBOUNDED' ORDER BY id",site);
-  for(var asn:asns){
-   String nr=Objects.toString(asn.get("platform_asn_nr"),"");
+  var asns = jdbc.queryForList("""
+          SELECT p.platform_asn_nr,c.confirmed_rows FROM noon_asn_platform p
+          LEFT JOIN noon_asn_inventory_confirmation c ON c.platform_asn_id=p.id
+          WHERE p.site_code=? AND (p.status='ASN_STATUS_INBOUNDED' OR c.platform_asn_id IS NOT NULL)
+          ORDER BY p.id
+          """, site);
+  for (var asn : asns) {
+   String nr = asn.get("platform_asn_nr").toString();
+   if (asn.get("confirmed_rows") == null) {
+    issues.add(new Issue(nr, "实收数量尚未确认"));
+    continue;
+   }
    try {
-    var doc=json.readTree(Objects.toString(asn.get("items_json"),"null"));
-    if(doc==null || !doc.path("declaredSinglePage").asBoolean(false))throw new IllegalArgumentException("申报明细未确认完整");
-    var items=AsnGrnClassifier.classify(doc.get("declared"),doc.get("received"));
-    for(var item:items){if(item.review()){issues.add(new Issue(nr,item.partnerSku()+"："+item.note()));continue;}
-     var q=data.computeIfAbsent(item.partnerSku(),x->new Quantities());q.received=Math.addExact(q.received,item.received());}
-   } catch(Exception e){issues.add(new Issue(nr,e instanceof IllegalArgumentException ? e.getMessage() : "明细缺失或格式错误"));}
+    var confirmed = json.readValue(asn.get("confirmed_rows").toString(),
+            new com.fasterxml.jackson.core.type.TypeReference<List<AsnInventoryConfirmation.Line>>() {});
+    for (var line : confirmed) {
+     var q = data.computeIfAbsent(line.partnerSku(), key -> new Quantities());
+     q.received = Math.addExact(q.received, line.confirmed());
+    }
+   } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+    issues.add(new Issue(nr, "确认明细格式异常"));
+   }
   }
   var sales=jdbc.queryForList("SELECT partner_sku,COUNT(*) AS n FROM noon_sales_item WHERE site_code=? AND LOWER(status)='delivered' AND (LOWER(fulfillment_model)='fulfilled by noon (fbn)' OR LOWER(fulfillment_model)='fbn') GROUP BY partner_sku",site);
   int salesCount=0;

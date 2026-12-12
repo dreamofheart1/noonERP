@@ -72,11 +72,12 @@ async function load() {
     if (site.value === current) books.value = res.data
   } finally { busy.value = false }
 }
-function show(initial) {
+async function show(initial, book) {
   site.value = initial || props.sites[0]?.value
   snapshot.value = null
   visible.value = true
-  load()
+  await load()
+  if (book) await compare(book)
 }
 async function compare(row) {
   clearDetail()

@@ -20,35 +20,45 @@
         <el-button type="warning" icon="RefreshRight" :loading="syncing" @click="handleSync"
                    v-hasPermi="['noon:masterdata:sku:save']">从Noon拉取</el-button>
         <el-button icon="RefreshRight" :loading="batchFetching" :disabled="!selectedRows.length" @click="fetchSelected" v-hasPermi="['noon:inventory:asn:create']">批量获取明细</el-button>
+        <el-button type="primary" plain :loading="batchConfirming" :disabled="!selectedRows.length || batchFetching" v-hasPermi="['noon:inventory:asn:receive']" @click="confirmSelected">批量确认</el-button>
       </el-form-item>
     </el-form>
     <el-alert v-if="batchMessage" :title="batchMessage" type="info" :closable="false" show-icon style="margin-bottom:12px" />
 
     <el-table v-loading="loading" :data="rows" border @selection-change="selectedRows = $event">
-      <el-table-column type="selection" width="50" />
-      <el-table-column label="平台ASN编号" prop="platformAsnNr" width="190" show-overflow-tooltip />
-      <el-table-column label="ERP内部ASN" min-width="170" align="center">
+      <el-table-column type="selection" width="42" />
+      <el-table-column label="平台ASN编号" prop="platformAsnNr" min-width="126" show-overflow-tooltip />
+      <el-table-column label="ERP内部ASN" min-width="116" show-overflow-tooltip align="center">
         <template #default="s">{{ s.row.erpAsnNo || '未关联' }}</template>
       </el-table-column>
-      <el-table-column label="关联头程" prop="firstLegNo" min-width="180" show-overflow-tooltip />
-      <el-table-column label="站点" prop="siteCode" width="70" align="center" />
-      <el-table-column label="状态" width="160" show-overflow-tooltip><template #default="s">{{ statusLabel(s.row.status) }}</template></el-table-column>
-      <el-table-column label="商品明细" width="110" align="center"><template #default="s"><el-tag :type="s.row.detailsFetched ? 'success' : 'info'">{{ s.row.detailsFetched ? '已获取' : '未获取' }}</el-tag></template></el-table-column>
-      <el-table-column label="目的仓" prop="dstWarehouseCode" width="150" show-overflow-tooltip />
-      <el-table-column label="预期数" prop="expectedQty" align="center" />
-      <el-table-column label="已收" prop="qtyReceived" align="center" />
-      <el-table-column label="已上架" prop="qtyPutaway" align="center" />
-      <el-table-column label="平台更新时间" prop="platformUpdatedAt" width="170" />
-      <el-table-column label="操作" width="130" fixed="right"><template #default="s"><el-button link type="primary" @click="openDetail(s.row)">查看 / 关联</el-button></template></el-table-column>
+      <el-table-column label="关联头程" prop="firstLegNo" min-width="100" show-overflow-tooltip />
+      <el-table-column label="站点" prop="siteCode" width="52" align="center" />
+      <el-table-column label="状态" width="82" show-overflow-tooltip><template #default="s">{{ statusLabel(s.row.status) }}</template></el-table-column>
+      <el-table-column label="商品明细" width="82" align="center"><template #default="s"><el-tag :type="s.row.detailsFetched ? 'success' : 'info'">{{ s.row.detailsFetched ? '已获取' : '未获取' }}</el-tag></template></el-table-column>
+      <el-table-column label="目的仓" prop="dstWarehouseCode" min-width="85" show-overflow-tooltip />
+      <el-table-column label="预期数" prop="expectedQty" width="62" align="center" />
+      <el-table-column label="实收数" width="72" align="center">
+        <template #default="{ row }">{{ row.normalReceivedQty ?? '—' }}</template>
+      </el-table-column>
+      <el-table-column label="已确认数" width="78" align="center">
+        <template #default="{ row }">{{ row.confirmedQty ?? (row.status === 'ASN_STATUS_INBOUNDED' ? '待确认' : '—') }}</template>
+      </el-table-column>
+      <el-table-column label="平台更新时间" prop="platformUpdatedAt" min-width="145" show-overflow-tooltip />
+      <el-table-column label="操作" width="98" fixed="right"><template #default="s"><el-button link type="primary" @click="openDetail(s.row)">查看 / 关联</el-button></template></el-table-column>
     </el-table>
     <pagination v-show="total > 0" :total="total" v-model:page="queryParams.pageNum" v-model:limit="queryParams.limit"
                 @pagination="getList" />
     <el-dialog title="平台 ASN 明细与关联" v-model="detailOpen" width="min(1500px, 95vw)" append-to-body>
       <div v-if="selected">站点：{{ selected.siteCode }}　平台 ASN：{{ selected.platformAsnNr }}　状态：{{ statusLabel(selected.status) }}</div>
       <div style="margin:12px 0"><el-button type="primary" plain :loading="fetching" v-hasPermi="['noon:inventory:asn:create']" @click="refreshDetail">从 Noon 获取最新明细</el-button><span class="text-muted" style="margin-left:10px">按约 3 秒间隔读取；只保存明细，不会自动入库。</span></div>
+      <div v-if="selected" style="margin:12px 0">
+        <el-button plain type="primary" :loading="confirmationBusy" :disabled="Boolean(confirmationUnavailable)" @click="openConfirmation">{{ confirmation?.confirmed ? '查看确认明细' : '实收确认' }}</el-button>
+        <span v-if="confirmationUnavailable" class="text-muted" style="margin-left:10px">{{ confirmationUnavailable }}</span>
+        <el-tag v-else-if="confirmation">{{ confirmation.confirmed ? '已确认 ' + confirmedTotal + ' 件' : '待确认' }}</el-tag>
+      </div>
       <div v-if="!detail?.details?.declared" class="text-muted">尚未获取完整商品明细，请先点击上方按钮。</div>
       <template v-else>
-        <el-alert v-if="detail.receiptReview" :type="detail.receiptReview.status === 'REVIEW' ? 'warning' : 'info'" :closable="false" show-icon style="margin:12px 0" :title="detail.receiptReview.status === 'REVIEW' ? '入仓数量待核对' : '入仓数量核对'" :description="detail.receiptReview.message" />
+        <el-alert v-if="detail.receiptReview && (!confirmation?.confirmed || detail.binding)" :type="detail.receiptReview.status === 'REVIEW' ? 'warning' : 'info'" :closable="false" show-icon style="margin:12px 0" :title="detail.receiptReview.status === 'REVIEW' ? '系统 ASN 入库待核对' : '系统 ASN 入库核对'" :description="detail.receiptReview.message" />
         <el-table :data="detailRows" border max-height="360">
           <el-table-column label="图片" width="80" align="center"><template #default="s"><el-image v-if="s.row.image" :src="s.row.image" :preview-src-list="[s.row.image]" preview-teleported fit="contain" style="width:52px;height:52px" /><span v-else class="text-muted">暂无</span></template></el-table-column>
           <el-table-column label="Partner SKU" prop="partnerSku" min-width="140" />
@@ -56,6 +66,9 @@
           <el-table-column label="商品" prop="title" min-width="180" show-overflow-tooltip />
           <el-table-column label="申报数量" prop="declared" width="100" />
           <el-table-column label="正常收货" width="100"><template #default="s">{{ s.row.received == null ? '未取得' : s.row.received }}</template></el-table-column>
+          <el-table-column label="确认实收" width="100">
+            <template #default="{ row }">{{ confirmedQuantities.get(row.partnerSku)?.get(row.sku) ?? '—' }}</template>
+          </el-table-column>
           <el-table-column label="拒收数量" width="100"><template #default="s">{{ s.row.rejected == null ? '未取得' : s.row.rejected }}</template></el-table-column>
           <el-table-column label="拒收信息" prop="reasons" min-width="140" show-overflow-tooltip />
         </el-table>
@@ -88,11 +101,30 @@
         </el-form>
       </template>
     </el-dialog>
+    <el-dialog v-model="confirmationOpen" title="确认 ASN 实收数量" width="min(820px, 95vw)" append-to-body>
+    <el-tag>{{ confirmation?.confirmed ? '已确认' : '待确认' }}</el-tag>
+    <el-table :data="confirmation?.lines || []" border>
+      <el-table-column prop="partnerSku" label="Partner SKU" />
+      <el-table-column prop="sku" label="Noon SKU" />
+      <el-table-column prop="declared" label="申报数量" />
+      <el-table-column prop="received" label="平台正常实收" />
+      <el-table-column label="确认实收数量" width="180">
+        <template #default="{ row }">
+          <el-input-number v-if="!confirmation.confirmed" v-model="row.confirmed" :min="0" :max="row.received" :precision="0" />
+          <span v-else>{{ row.confirmed }}</span>
+        </template>
+      </el-table-column>
+    </el-table>
+    <template #footer>
+      <el-button @click="confirmationOpen = false">关闭</el-button>
+      <el-button v-if="!confirmation?.confirmed" v-hasPermi="['noon:inventory:asn:receive']" type="primary" :loading="confirmationBusy" @click="saveConfirmation">确认整张 ASN</el-button>
+    </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup name="NoonAsnList">
-import { listPlatformAsn, listPlatformAsnStatuses, syncPlatformAsn, getPlatformAsnDetail, fetchPlatformAsnDetail, getPlatformAsnReceiptCandidates, approvePlatformAsnReceipt, listPlatformAsnSiteCandidates, previewPlatformAsnBinding, bindPlatformAsn } from '@/api/noon/sellerlab'
+import { getAsnInventoryConfirmation, confirmAsnInventory, listPlatformAsn, listPlatformAsnStatuses, syncPlatformAsn, getPlatformAsnDetail, fetchPlatformAsnDetail, getPlatformAsnReceiptCandidates, approvePlatformAsnReceipt, listPlatformAsnSiteCandidates, previewPlatformAsnBinding, bindPlatformAsn } from '@/api/noon/sellerlab'
 import { listFirstLeg } from '@/api/noon/logistics/firstLeg'
 import { listWarehouse } from '@/api/noon/masterdata/warehouse'
 import { useRoute } from 'vue-router'
@@ -103,6 +135,46 @@ const total = ref(0)
 const loading = ref(true)
 const syncing = ref(false)
 const selectedRows=ref([]), batchFetching=ref(false), batchMessage=ref('')
+const batchConfirming = ref(false)
+async function confirmSelected() {
+  const selected = [...selectedRows.value]
+  const eligible = selected.filter(row => row.status === 'ASN_STATUS_INBOUNDED' &&
+    row.detailsFetched && row.confirmedQty == null &&
+    row.expectedQty != null && row.expectedQty === row.qtyReceived)
+  if (!eligible.length) {
+    batchMessage.value = '所选 ASN 中没有可批量确认的单据。请检查入仓状态、实收明细和数量。'
+    return
+  }
+  try {
+    await proxy.$modal.confirm(`按平台正常实收批量确认？将核验 ${eligible.length} 张 ASN，数量有差异的单据会跳过。`)
+  } catch {
+    return
+  }
+  batchConfirming.value = true
+  let done = 0
+  const skipped = []
+  try {
+    for (const { siteCode, platformAsnNr } of eligible) {
+      const target = { siteCode, platformAsnNr }
+      try {
+        const { data } = await getAsnInventoryConfirmation(target)
+        if (data.confirmed || data.lines.some(row => row.declared !== row.received)) {
+          skipped.push(platformAsnNr)
+          continue
+        }
+        await confirmAsnInventory({ ...target, ...data, bulk: true })
+        done++
+      } catch {
+        skipped.push(platformAsnNr)
+      }
+    }
+    batchMessage.value = `已确认 ${done} 张，跳过 ${selected.length - done} 张。` +
+      (skipped.length ? `请单独查看：${skipped.join('、')}` : '')
+    getList()
+  } finally {
+    batchConfirming.value = false
+  }
+}
 async function fetchSelected() {
  const selected=selectedRows.value.map(row=>({siteCode:row.siteCode,platformAsnNr:row.platformAsnNr}))
  if(!selected.length)return
@@ -128,7 +200,48 @@ async function loadStatuses() {
   if (queryParams.value.siteCode===site) statuses.value=res.data || []
 }
 function onSiteChange() { queryParams.value.status=''; queryParams.value.pageNum=1; statuses.value=[]; loadStatuses(); getList() }
+const confirmation = ref(null), confirmationOpen = ref(false), confirmationBusy = ref(false)
+const confirmedQuantities = computed(() => {
+  const quantities = new Map()
+  if (confirmation.value?.confirmed) {
+    for (const row of confirmation.value.lines) {
+      if (!quantities.has(row.partnerSku)) quantities.set(row.partnerSku, new Map())
+      quantities.get(row.partnerSku).set(row.sku, row.confirmed)
+    }
+  }
+  return quantities
+})
+const confirmedTotal = computed(() => confirmation.value?.lines.reduce((sum, row) => sum + row.confirmed, 0) ?? 0)
+let confirmationTarget
+async function openConfirmation() {
+  const { siteCode, platformAsnNr } = selected.value
+  confirmationBusy.value = true
+  try {
+    confirmationTarget = { siteCode, platformAsnNr }
+    confirmation.value = (await getAsnInventoryConfirmation(confirmationTarget)).data
+    confirmationOpen.value = true
+  } finally { confirmationBusy.value = false }
+}
+async function saveConfirmation() {
+  if (confirmation.value.lines.some(row => !Number.isInteger(row.confirmed))) return
+  confirmationBusy.value = true
+  try {
+    await confirmAsnInventory({ ...confirmationTarget, ...confirmation.value })
+    getList()
+    confirmation.value = (await getAsnInventoryConfirmation(confirmationTarget)).data
+    if (selected.value?.siteCode === confirmationTarget.siteCode && selected.value?.platformAsnNr === confirmationTarget.platformAsnNr) {
+      selected.value.confirmedQty = confirmedTotal.value
+    }
+  } finally { confirmationBusy.value = false }
+}
 const selected=ref(null), detail=ref(null), detailOpen=ref(false), fetching=ref(false), bindingBusy=ref(false)
+const confirmationUnavailable = computed(() => {
+  if (confirmation.value?.confirmed) return ''
+  if (!detail.value) return '正在读取 ASN'
+  if (detail.value.status !== 'ASN_STATUS_INBOUNDED') return '已入仓后可确认'
+  const evidence = detail.value.details
+  return evidence?.declaredSinglePage && Array.isArray(evidence.received) ? '' : '请先获取完整申报和实收明细'
+})
 const legs=ref([]), candidates=ref([]), warehouses=ref([])
 const reviewItems=ref([]), reviewChoices=ref({}), reviewBusy=ref(false)
 const bindingPreview=ref([]), previewBusy=ref(false)
@@ -180,12 +293,17 @@ function handleSync() {
   }).catch(() => {})
 }
 async function openDetail(row) {
+  confirmation.value = null
   selected.value=row; detail.value=null; detailOpen.value=true; bindingPreview.value=[]; candidates.value=[]; legs.value=[]; warehouses.value=[]; reviewItems.value=[]; reviewChoices.value={}
   Object.assign(binding,{firstLegId:null,mode:'new',existingAsnId:null,warehouseCode:null})
   const params={siteCode:row.siteCode,platformAsnNr:row.platformAsnNr}
   try {
     const res=await getPlatformAsnDetail(params); detail.value=res.data
     if (!row.status && detail.value?.status) row.status=detail.value.status
+    if (row.confirmedQty != null) {
+      const { data } = await getAsnInventoryConfirmation(params)
+      if (selected.value?.siteCode === params.siteCode && selected.value?.platformAsnNr === params.platformAsnNr) confirmation.value = data
+    }
     const [heads,wh]=await Promise.all([
       (async () => { const all=[]; let total=0; do { const res=await listFirstLeg({siteCode:row.siteCode,status:'ARRIVED',offset:all.length,limit:200}); const batch=res.data?.rows || []; total=Number(res.data?.total || 0); all.push(...batch); if(!batch.length) break } while(all.length<total); return all })(),
       listWarehouse({siteCode:row.siteCode,status:'ACTIVE',offset:0,limit:200})

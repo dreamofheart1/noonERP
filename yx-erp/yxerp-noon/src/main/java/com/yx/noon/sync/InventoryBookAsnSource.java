@@ -24,20 +24,27 @@ public class InventoryBookAsnSource {
         guard.requireSite(site);
         var events=new ArrayList<InventoryBookReplay.Event>();
         var issues=new ArrayList<Issue>();
-        for(var asn:jdbc.queryForList("SELECT platform_asn_nr,items_json FROM noon_asn_platform WHERE site_code=? AND status='ASN_STATUS_INBOUNDED' ORDER BY id",site)) {
+        for(var asn:jdbc.queryForList("SELECT p.platform_asn_nr,c.receipt_snapshot AS items_json,c.confirmed_rows FROM noon_asn_platform p LEFT JOIN noon_asn_inventory_confirmation c ON c.platform_asn_id=p.id WHERE p.site_code=? AND (p.status='ASN_STATUS_INBOUNDED' OR c.platform_asn_id IS NOT NULL) ORDER BY p.id",site)) {
             String nr=Objects.toString(asn.get("platform_asn_nr"),"");
+            if (asn.get("confirmed_rows") == null) {
+                issues.add(new Issue(nr, "实收数量尚未确认"));
+                continue;
+            }
             try {
                 JsonNode doc=json.readTree(Objects.toString(asn.get("items_json"),"null"));
                 if(doc==null || !doc.path("declaredSinglePage").asBoolean(false)) throw new IllegalArgumentException("申报明细未确认完整");
-                var classified=AsnGrnClassifier.classify(doc.get("declared"),doc.get("received"));
-                Set<String> review=new HashSet<>();
-                for(var item:classified) if(item.review()) {review.add(item.partnerSku()+"\u0000"+item.sku());issues.add(new Issue(nr,item.partnerSku()+"："+item.note()));}
+                var confirmed = json.readValue(asn.get("confirmed_rows").toString(),
+                        new com.fasterxml.jackson.core.type.TypeReference<List<AsnInventoryConfirmation.Line>>() {});
+                Map<List<String>, Integer> remaining = new HashMap<>();
+                for (var line : confirmed) remaining.put(List.of(line.partnerSku(), line.sku()), line.confirmed());
                 for(JsonNode row:doc.path("received")) {
                     String partner=row.path("partner_sku").asText().trim(),sku=row.path("sku").asText().trim();
-                    if(review.contains(partner+"\u0000"+sku)) continue;
                     JsonNode reason=row.get("reject_reason_code");
                     if((reason!=null && reason.isTextual() && !reason.asText().isBlank()) || !row.path("reject_reasons").isEmpty()) continue;
-                    int quantity=row.path("qty_received").asInt();
+                    var key = List.of(partner, sku);
+                    int available = remaining.getOrDefault(key, 0);
+                    int quantity = Math.min(available, row.path("qty_received").asInt());
+                    remaining.put(key, available - quantity);
                     if(quantity==0) continue;
                     String id=row.path("id_partner_asn_received_line").asText(),raw=row.path("created_at").asText();
                     Instant when;

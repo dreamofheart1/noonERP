@@ -8,7 +8,7 @@
       <el-descriptions-item label="站点">{{ warehouse.siteCode }}</el-descriptions-item>
     </el-descriptions>
     <el-alert title="下方是系统当前库存：建账后，已处理的入仓和销售会更新这里的数量。它不是 Noon 平台实时库存。" type="info" :closable="false" show-icon class="warehouse-info" />
-    <el-button v-if="warehouse && warehouse.warehouseName?.includes('Noon')" type="primary" icon="DataAnalysis" @click="openComparison" v-hasPermi="['noon:masterdata:sku:list']">库存对账</el-button>
+    <el-button v-if="warehouse && (book || warehouse.warehouseName?.includes('Noon'))" type="primary" icon="DataAnalysis" @click="openComparison" v-hasPermi="['noon:masterdata:sku:list']">库存对账</el-button>
     <div v-if="openingSources.length" class="warehouse-info">
       <strong>已确认的期初来源</strong>
       <el-table :data="openingSources" border>
@@ -73,12 +73,13 @@
 </template>
 <script setup name="WarehouseStockDetail">
 import { useRoute, useRouter } from 'vue-router'
-import { getWarehouse } from '@/api/noon/masterdata/warehouse'
+import { bookApi, getWarehouse } from '@/api/noon/masterdata/warehouse'
 import { listWarehouseStock, listWarehouseOpeningSources } from '@/api/noon/inventory/ledger'
 import { listFbnRunItems, listFbnRuns, listFbnCompare } from '@/api/noon/sellerlab'
 const route = useRoute()
 const router = useRouter()
 const warehouse = ref(null)
+const book = ref(null)
 const rows = ref([])
 const openingSources = ref([])
 const comparing = ref(false), compareRuns = ref([]), compareRun = ref(null), compareRows = ref([]), compareLoading = ref(false), compareRunsTruncated = ref(false)
@@ -97,6 +98,17 @@ async function loadComparison() {
   const current = ++compareVersion, siteCode = warehouse.value.siteCode, runId = compareRun.value
   compareLoading.value = true
   try {
+    if (book.value) {
+      const { data } = await bookApi.compare(book.value.book_id, runId)
+      if (current !== compareVersion) return
+      const offset = (comparePage.value - 1) * compareLimit.value
+      compareTotal.value = data.rows.length
+      compareRows.value = data.rows.slice(offset, offset + compareLimit.value).map(row => ({
+        partnerSku: row.sku, systemAvailable: row.quantity, officialSaleable: row.platform,
+        note: row.matched ? '' : '快照未匹配'
+      }))
+      return
+    }
     const res = await listFbnCompare({ siteCode, runId, offset: (comparePage.value - 1) * compareLimit.value, limit: compareLimit.value })
     if (current !== compareVersion) return
     compareRows.value = res.data?.rows || []; compareTotal.value = Number(res.data?.total || 0)
@@ -138,6 +150,9 @@ watch(() => route.params.id, async id => {
   if (!id) return
   ++version
   warehouse.value = null
+  book.value = null
+  comparing.value = false
+  ++compareVersion
   rows.value = []
   openingSources.value = []
   snapshotVisible.value = false
@@ -152,6 +167,10 @@ watch(() => route.params.id, async id => {
     if (String(route.params.id) === String(id)) openingSources.value = result.data || []
   })
   loadStock()
+  if (res.data?.isFbn && res.data.status === 'INACTIVE') {
+    const { data } = await bookApi.list(res.data.siteCode)
+    if (String(route.params.id) === String(id)) book.value = data.find(row => String(row.warehouse_id) === String(id))
+  }
 }, { immediate: true })
 </script>
 <style scoped>

@@ -322,19 +322,53 @@ public class NoonSellerLabSyncService
         Object[] args=filtered ? new Object[]{site,status,limit,offset} : new Object[]{site,limit,offset};
         List<PlatformAsnRow> rows = jdbc.query(
                 "SELECT p.platform_asn_nr,p.status,p.dst_warehouse_code,p.expected_qty,p.qty_received,p.qty_putaway,p.platform_updated_at, "
-                        + "p.items_json,f.shipment_no AS first_leg_no,a.asn_no AS erp_asn_no FROM noon_asn_platform p "
+                        + "p.items_json,f.shipment_no AS first_leg_no,a.asn_no AS erp_asn_no,c.confirmed_rows "
+                        + "FROM noon_asn_platform p LEFT JOIN noon_asn_inventory_confirmation c ON c.platform_asn_id=p.id "
                         + "LEFT JOIN noon_platform_asn_binding b ON b.platform_asn_id=p.id "
                         + "LEFT JOIN log_first_leg f ON f.id=b.first_leg_id LEFT JOIN log_asn a ON a.id=b.asn_id "
                         + where + "ORDER BY p.platform_updated_at DESC, p.id DESC LIMIT ? OFFSET ?",
                 (rs, i) -> new PlatformAsnRow(site, rs.getString("platform_asn_nr"), rs.getString("status"),
                         rs.getString("dst_warehouse_code"), integer(rs.getObject("expected_qty")),
                         integer(rs.getObject("qty_received")), integer(rs.getObject("qty_putaway")),
-                        ts(rs.getTimestamp("platform_updated_at")), null,rs.getString("first_leg_no"),rs.getString("erp_asn_no"),hasFetchedAsnDetails(rs.getString("items_json"))),
+                        ts(rs.getTimestamp("platform_updated_at")), null,rs.getString("first_leg_no"),rs.getString("erp_asn_no"),hasFetchedAsnDetails(rs.getString("items_json")),confirmedQuantity(rs.getString("confirmed_rows")),normalReceivedQuantity(rs.getString("items_json"))),
                 args);
         return new com.yx.noon.masterdata.PageResult<>(rows, total);
     }
 
     private static Integer integer(Object v) { return v == null ? null : ((Number) v).intValue(); }
+
+    private static final com.fasterxml.jackson.databind.ObjectMapper ASN_JSON = new com.fasterxml.jackson.databind.ObjectMapper();
+
+    private static Long normalReceivedQuantity(String raw) {
+        if (raw == null) return null;
+        try {
+            var receipts = ASN_JSON.readTree(raw).path("received");
+            if (!receipts.isArray()) return null;
+            long quantity = 0;
+            for (var line : receipts) {
+                var code = line.path("reject_reason_code");
+                var reasons = line.path("reject_reasons");
+                var count = line.path("qty_received");
+                if ((!code.isNull() && !code.isTextual()) || !reasons.isArray()
+                        || !count.isIntegralNumber() || !count.canConvertToInt() || count.intValue() < 0)
+                    return null;
+                if (code.asText("").isBlank() && reasons.isEmpty()) quantity += count.intValue();
+            }
+            return quantity;
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            return null;
+        }
+    }
+
+    private static Long confirmedQuantity(String raw) {
+        if (raw == null) return null;
+        try {
+            var lines = ASN_JSON.readValue(raw, AsnInventoryConfirmation.Line[].class);
+            return java.util.Arrays.stream(lines).mapToLong(AsnInventoryConfirmation.Line::confirmed).sum();
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException("ASN 确认数量格式异常", e);
+        }
+    }
 
     private static boolean hasFetchedAsnDetails(String value) {
         if(value==null || value.isBlank())return false;
