@@ -64,9 +64,8 @@ public class InventoryBookService {
         if (rows.size()!=1) throw new IllegalArgumentException("实收账本不存在");
         var book = rows.get(0);
         guard.requireSite((String) book.get("site_code"));
-        if (!Set.of("TRIAL","REVIEW","INITIALIZING").contains(book.get("status"))
-                || !"INACTIVE".equals(book.get("warehouse_status")))
-            throw new IllegalArgumentException("仅支持停用状态的独立试算仓");
+        if (!Set.of("TRIAL","REVIEW","INITIALIZING").contains(book.get("status")))
+            throw new IllegalArgumentException("实收仓状态无效");
         return book;
     }
 
@@ -129,22 +128,74 @@ public class InventoryBookService {
                 INSERT INTO noon_inventory_book_event(book_id,source_type,source_id,partner_sku,qty_change,occurred_at)
                 VALUES(?,?,?,?,?,?)
                 """, inserts);
-        jdbc.update("UPDATE noon_inventory_book SET quantities=?,issues=?,status=?,calculated_at=? WHERE book_id=?",
-                json.writeValueAsString(quantities), json.writeValueAsString(issues),
-                issues.isEmpty() ? "TRIAL" : "REVIEW", LocalDateTime.ofInstant(plan.end(), ZoneId.of("Asia/Shanghai")), id);
+        long warehouseId = ((Number) book.get("warehouse_id")).longValue();
+        writeStock(warehouseId, site, quantities, issues);
+        jdbc.update("UPDATE noon_inventory_book SET quantities=NULL,issues=?,status=?,calculated_at=? WHERE book_id=?",
+                json.writeValueAsString(issues), issues.isEmpty() ? "TRIAL" : "REVIEW",
+                LocalDateTime.ofInstant(plan.end(), ZoneId.of("Asia/Shanghai")), id);
+    }
+
+    private void writeStock(long warehouseId, String site, Map<String,Integer> quantities, List<String> issues) {
+        Map<String,Long> skuIds = new HashMap<>();
+        for (var row : jdbc.queryForList("""
+                SELECT partner_sku,sku_id FROM md_partner_sku WHERE site_code=? AND business_model='noon'
+                """, site)) {
+            skuIds.put((String) row.get("partner_sku"), ((Number) row.get("sku_id")).longValue());
+        }
+        Map<Long,Long> aliases = new HashMap<>();
+        for (Long skuId : skuIds.values()) aliases.merge(skuId, 1L, Long::sum);
+        List<Object[]> stock = new ArrayList<>();
+        boolean unresolved = false;
+        for (var entry : new TreeMap<>(quantities).entrySet()) {
+            Long skuId = skuIds.get(entry.getKey());
+            if (skuId == null || aliases.get(skuId) != 1) {
+                unresolved = true;
+                issues.add(entry.getKey() + "：商品映射缺失或不唯一，未写入库存");
+                continue;
+            }
+            stock.add(new Object[]{skuId, warehouseId, site, entry.getValue()});
+        }
+        if (unresolved && !jdbc.queryForList("SELECT id FROM inv_stock_ledger WHERE warehouse_id=? AND site_code=? FOR UPDATE", Long.class, warehouseId, site).isEmpty())
+            throw new IllegalStateException("存在商品映射问题，已保留原库存，请先核对");
+        clearStock(warehouseId, site);
+        if (!stock.isEmpty()) jdbc.batchUpdate("""
+                INSERT INTO inv_stock_ledger(sku_id,warehouse_id,site_code,qty_available)
+                VALUES (?,?,?,?)
+                """, stock);
+    }
+
+    private void clearStock(long warehouseId, String site) {
+        var otherStock = jdbc.queryForList("""
+                SELECT id FROM inv_stock_ledger WHERE warehouse_id=?
+                  AND (site_code<>? OR qty_reserved<>0 OR qty_in_transit<>0 OR qty_unsellable<>0)
+                FOR UPDATE
+                """, Long.class, warehouseId, site);
+        if (!otherStock.isEmpty()) throw new IllegalStateException("仓库有其他业务库存，请核对后处理");
+        jdbc.update("DELETE FROM inv_stock_ledger WHERE warehouse_id=? AND site_code=?", warehouseId, site);
     }
 
     @Transactional(readOnly = true)
     public Comparison compare(long id, Long snapshotId) throws JsonProcessingException {
         var book = book(id,false);
         String site = (String) book.get("site_code");
-        if (book.get("quantities")==null) throw new IllegalArgumentException("请先更新账本");
+        if (book.get("issues")==null) throw new IllegalArgumentException("请先更新账本");
         if (snapshotId==null) {
             var latest = jdbc.queryForList("SELECT id FROM noon_fbn_sync_run WHERE site_code=? ORDER BY captured_at DESC,id DESC LIMIT 1", Long.class,site);
             if (!latest.isEmpty()) snapshotId = latest.get(0);
         }
         var snapshot = snapshotId==null ? null : openings.load(site,snapshotId);
-        Map<String,Integer> current = json.readValue(book.get("quantities").toString(),new TypeReference<>() {});
+        Map<String,Integer> current = new TreeMap<>();
+        if (book.get("quantities") != null) {
+            current.putAll(json.readValue(book.get("quantities").toString(), new TypeReference<Map<String,Integer>>() {}));
+        } else {
+            jdbc.query("""
+                    SELECT COALESCE(p.partner_sku,s.sku_code) AS partner_sku,l.qty_available
+                    FROM inv_stock_ledger l JOIN md_sku s ON s.id=l.sku_id
+                    LEFT JOIN md_partner_sku p ON p.site_code=l.site_code AND p.business_model='noon' AND p.sku_id=l.sku_id
+                    WHERE l.warehouse_id=? AND l.site_code=?
+                    """, rs -> { current.put(rs.getString("partner_sku"), rs.getInt("qty_available")); },
+                    ((Number) book.get("warehouse_id")).longValue(), site);
+        }
         List<String> issues = json.readValue(book.get("issues").toString(),new TypeReference<>() {});
         return new Comparison(snapshotId, snapshot==null ? null : snapshot.capturedAt(),
                 differences(current, snapshot==null ? Map.of() : snapshot.quantities()), issues);
@@ -161,6 +212,7 @@ public class InventoryBookService {
 
     public void remove(long id) {
         var book = book(id,true);
+        clearStock(((Number) book.get("warehouse_id")).longValue(), (String) book.get("site_code"));
         jdbc.update("DELETE FROM noon_inventory_book_event WHERE book_id=?", id);
         if (jdbc.update("DELETE FROM noon_inventory_book WHERE book_id=?", id)!=1)
             throw new IllegalStateException("删除账本失败");

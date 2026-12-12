@@ -7,6 +7,12 @@
       <el-descriptions-item label="仓库编码">{{ warehouse.warehouseCode }}</el-descriptions-item>
       <el-descriptions-item label="站点">{{ warehouse.siteCode }}</el-descriptions-item>
     </el-descriptions>
+    <div v-if="isNoonReceived" class="warehouse-info">
+      <span>平台快照日期：</span>
+      <el-select v-model="selectedRunId" placeholder="暂无快照" style="width:180px" @change="loadSelectedSnapshot">
+        <el-option v-for="run in availableRuns" :key="run.id" :value="run.id" :label="String(run.captured_at).slice(0, 10)" />
+      </el-select>
+    </div>
     <el-alert title="下方是系统当前库存：建账后，已处理的入仓和销售会更新这里的数量。它不是 Noon 平台实时库存。" type="info" :closable="false" show-icon class="warehouse-info" />
     <el-button v-if="warehouse && (book || warehouse.warehouseName?.includes('Noon'))" type="primary" icon="DataAnalysis" @click="openComparison" v-hasPermi="['noon:masterdata:sku:list']">库存对账</el-button>
     <div v-if="openingSources.length" class="warehouse-info">
@@ -29,9 +35,12 @@
       <el-table-column label="SKU" prop="skuCode" min-width="160" show-overflow-tooltip />
       <el-table-column label="商品名称" min-width="200" show-overflow-tooltip><template #default="{ row }">{{ row.nameEn || row.nameAr || '—' }}</template></el-table-column>
       <el-table-column label="当前可用库存" prop="qtyAvailable" width="130" align="center" />
-      <el-table-column label="在途" prop="qtyInTransit" width="110" align="center" />
-      <el-table-column label="预留" prop="qtyReserved" width="110" align="center" />
+      <el-table-column v-if="!isNoonReceived" label="在途" prop="qtyInTransit" width="110" align="center" />
+      <el-table-column v-if="!isNoonReceived" label="预留" prop="qtyReserved" width="110" align="center" />
       <el-table-column label="不可售" prop="qtyUnsellable" width="110" align="center" />
+      <el-table-column v-if="isNoonReceived" label="所选快照合计" width="130" align="center">
+        <template #default="{ row }">{{ snapshotQuantities.get(row.skuCode) ?? '—' }}</template>
+      </el-table-column>
     </el-table>
     <pagination v-show="total > 0" :total="total" v-model:page="query.pageNum" v-model:limit="query.limit" @update:limit="query.pageNum = 1" @pagination="loadStock" />
     </template>
@@ -80,6 +89,55 @@ const route = useRoute()
 const router = useRouter()
 const warehouse = ref(null)
 const book = ref(null)
+const availableRuns = ref([]), selectedRunId = ref(null)
+const snapshotQuantities = ref(new Map())
+let latestSnapshotVersion = 0
+async function loadLatestSnapshot(siteCode) {
+  const version = ++latestSnapshotVersion
+  availableRuns.value = []
+  selectedRunId.value = null
+  snapshotQuantities.value = new Map()
+  let offset = 0
+  let total = 0
+  do {
+    const result = await listFbnRuns({ siteCode, offset, limit: 200 })
+    if (version !== latestSnapshotVersion) return
+    const batch = result.data?.rows || []
+    availableRuns.value.push(...batch)
+    total = Number(result.data?.total || 0)
+    offset += batch.length
+    if (!batch.length) break
+  } while (offset < total)
+  if (availableRuns.value.length) {
+    selectedRunId.value = availableRuns.value[0].id
+    await loadSelectedSnapshot()
+  }
+}
+async function loadSelectedSnapshot() {
+  const version = ++latestSnapshotVersion
+  const siteCode = warehouse.value.siteCode
+  const runId = selectedRunId.value
+  snapshotQuantities.value = new Map()
+  if (!runId) return
+  const quantities = new Map()
+  let offset = 0
+  let total = 0
+  do {
+    const result = await listFbnRunItems({ siteCode, runId, offset, limit: 200 })
+    if (version !== latestSnapshotVersion) return
+    const batch = result.data?.rows || []
+    total = Number(result.data?.total || 0)
+    for (const row of batch) {
+      for (const key of new Set([row.partner_sku, row.sku_code].filter(Boolean))) {
+        quantities.set(key, (quantities.get(key) || 0) + Number(row.saleable || 0) + Number(row.non_saleable || 0))
+      }
+    }
+    offset += batch.length
+    if (!batch.length) break
+  } while (offset < total)
+  snapshotQuantities.value = quantities
+}
+const isNoonReceived = computed(() => !!book.value || Boolean(warehouse.value?.warehouseName?.includes('Noon实收')))
 const rows = ref([])
 const openingSources = ref([])
 const comparing = ref(false), compareRuns = ref([]), compareRun = ref(null), compareRows = ref([]), compareLoading = ref(false), compareRunsTruncated = ref(false)
@@ -150,6 +208,10 @@ watch(() => route.params.id, async id => {
   if (!id) return
   ++version
   warehouse.value = null
+  ++latestSnapshotVersion
+  availableRuns.value = []
+  selectedRunId.value = null
+  snapshotQuantities.value = new Map()
   book.value = null
   comparing.value = false
   ++compareVersion
@@ -167,9 +229,13 @@ watch(() => route.params.id, async id => {
     if (String(route.params.id) === String(id)) openingSources.value = result.data || []
   })
   loadStock()
-  if (res.data?.isFbn && res.data.status === 'INACTIVE') {
+  if (res.data?.isFbn && res.data?.warehouseName?.includes('Noon实收')) loadLatestSnapshot(res.data.siteCode)
+  if (res.data?.isFbn) {
     const { data } = await bookApi.list(res.data.siteCode)
-    if (String(route.params.id) === String(id)) book.value = data.find(row => String(row.warehouse_id) === String(id))
+    if (String(route.params.id) === String(id)) {
+      book.value = data.find(row => String(row.warehouse_id) === String(id))
+      if (book.value && !res.data?.warehouseName?.includes('Noon实收')) loadLatestSnapshot(res.data.siteCode)
+    }
   }
 }, { immediate: true })
 </script>

@@ -1,6 +1,6 @@
 <template>
-  <el-dialog v-model="visible" title="Noon 实收账本 · 试算" width="88%" destroy-on-close>
-    <el-alert type="warning" :closable="false" title="各仓独立核算，数量不能相加。按正常实收和已送达销售试算，暂未计入退货及其他调整。同步后请更新账本。试算仓保持停用，不影响业务库存。" />
+  <el-dialog v-model="visible" title="Noon 实收账本" width="88%" destroy-on-close>
+    <el-alert type="warning" :closable="false" title="各仓独立核算。更新后按已确认实收和已送达销售重算本仓库存，暂未计入退货及其他调整。" />
     <el-form inline style="margin-top:16px">
       <el-form-item label="站点">
         <el-select v-model="site" style="width:150px" :disabled="busy" @change="load">
@@ -93,11 +93,11 @@ async function refresh(row) {
   try {
     await bookApi.refresh(row.book_id)
     await load()
-    proxy.$modal.msgSuccess('已更新试算账本')
+    proxy.$modal.msgSuccess('已更新仓库库存')
   } finally { busy.value = false }
 }
 async function remove(row) {
-  await proxy.$modal.confirm('删除 ' + site.value + ' 实收仓“' + row.warehouse_code + '”及其试算记录？平台原始数据将保留。')
+  await proxy.$modal.confirm('删除 ' + site.value + ' 实收仓“' + row.warehouse_code + '”及其库存和账本明细？平台原始数据将保留。')
   busy.value = true
   try {
     await bookApi.remove(row.book_id)

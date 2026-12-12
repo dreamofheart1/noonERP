@@ -35,7 +35,7 @@ public class InventoryBookInitializationPlanner {
 
     // 站点当天的原始快照可被后续同步替换，已创建账本始终沿用建仓时的期初。
     Plan replay(String site, Instant start, Map<String,Integer> opening, Instant end) {
-        var receipts=asns.load(site);
+        var receipts = start == null ? asns.load(site, true) : asns.load(site);
         var delivered=sales.load(site);
         List<String> issues=new ArrayList<>();
         receipts.issues().forEach(i->issues.add("ASN "+i.asn()+"："+i.message()));

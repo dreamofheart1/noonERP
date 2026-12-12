@@ -172,7 +172,7 @@ public class NoonSellerLabSyncService
         var runs=jdbc.queryForList("SELECT captured_at FROM noon_fbn_sync_run WHERE id=? AND site_code=?",java.sql.Timestamp.class,runId,site);
         if(runs.size()!=1) throw new IllegalArgumentException("快照批次不存在");
         Long total=jdbc.queryForObject("SELECT COUNT(*) FROM noon_fbn_inventory_snapshot WHERE site_code=? AND captured_at=?",Long.class,site,runs.get(0));
-        var rows=jdbc.queryForList("SELECT partner_sku,sku,warehouse_code,saleable,non_saleable,qty FROM noon_fbn_inventory_snapshot WHERE site_code=? AND captured_at=? ORDER BY partner_sku,warehouse_code LIMIT ? OFFSET ?",site,runs.get(0),limit,offset);
+        var rows=jdbc.queryForList("SELECT f.partner_sku,f.sku,f.warehouse_code,f.saleable,f.non_saleable,f.qty, (SELECT CASE WHEN COUNT(DISTINCT p.sku_id)=1 THEN MAX(s.sku_code) ELSE NULL END FROM md_partner_sku p JOIN md_sku s ON s.id=p.sku_id WHERE p.site_code=f.site_code AND p.business_model='noon' AND p.partner_sku=f.partner_sku) AS sku_code FROM noon_fbn_inventory_snapshot f WHERE f.site_code=? AND f.captured_at=? ORDER BY f.partner_sku,f.warehouse_code LIMIT ? OFFSET ?",site,runs.get(0),limit,offset);
         return new com.yx.noon.masterdata.PageResult<>(rows,total==null?0:total);
     }
 
@@ -209,6 +209,12 @@ public class NoonSellerLabSyncService
     public com.yx.noon.masterdata.PageResult<com.yx.noon.sync.SalesItemRow> listSales(String siteCode, int offset, int limit,
                                                                                        String fromDate, String toDate)
     {
+        return listSales(siteCode, offset, limit, fromDate, toDate, null, null);
+    }
+
+    public com.yx.noon.masterdata.PageResult<com.yx.noon.sync.SalesItemRow> listSales(
+            String siteCode, int offset, int limit, String fromDate, String toDate, String partnerSku, String status)
+    {
         String site = NoonSellerLabClient.requireSite(siteCode);
         guard.requireSite(site);
         StringBuilder where = new StringBuilder(" WHERE site_code=?");
@@ -223,6 +229,17 @@ public class NoonSellerLabSyncService
         {
             where.append(" AND order_ts<?");
             args.add(Timestamp.valueOf(java.time.LocalDate.parse(toDate).plusDays(1).atStartOfDay()));
+        }
+        if (partnerSku != null && !partnerSku.isBlank()) {
+            String sku = partnerSku.trim();
+            if (sku.length() > 128) throw new IllegalArgumentException("Partner SKU 过长");
+            where.append(" AND partner_sku LIKE ? ESCAPE '!'");
+            args.add("%" + sku.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%");
+        }
+        if (status != null && !status.isBlank()) {
+            if (status.length() > 128) throw new IllegalArgumentException("状态过长");
+            where.append(" AND status=?");
+            args.add(status.trim());
         }
         String w = where.toString();
         long total = jdbc.queryForObject("SELECT COUNT(*) FROM noon_sales_item" + w, Long.class, args.toArray());
@@ -242,6 +259,12 @@ public class NoonSellerLabSyncService
                         rs.getString("currency_code"), rs.getString("awb_nr"), rs.getString("order_basis"), rs.getString("delivered_basis")),
                 pageArgs.toArray());
         return new com.yx.noon.masterdata.PageResult<>(rows, total);
+    }
+
+    public List<String> listSalesStatuses(String siteCode) {
+        String site = NoonSellerLabClient.requireSite(siteCode);
+        guard.requireSite(site);
+        return jdbc.queryForList("SELECT DISTINCT status FROM noon_sales_item WHERE site_code=? AND status IS NOT NULL AND status<>'' ORDER BY status", String.class, site);
     }
 
     /** 退货证据待核列表：PENDING/INSUFFICIENT 保持待核，不自动加库存。 */

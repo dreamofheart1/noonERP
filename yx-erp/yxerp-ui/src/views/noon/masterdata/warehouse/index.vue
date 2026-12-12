@@ -76,7 +76,7 @@
         <el-form-item v-if="openingMode === 'snapshot'" label="期初快照">
           <SnapshotPicker v-model="snapshotId" :site="form.siteCode" placeholder="请选择期初快照" />
         </el-form-item>
-        <el-alert :closable="false" type="warning" title="创建独立试算仓。正常实收增加、已送达销售扣减，暂不计退货及其他调整。仓库保持停用，请在实收账本中更新和对账。" />
+        <el-alert :closable="false" type="warning" title="建仓后把已确认实收和已送达销售算入本仓库存。无法匹配的商品列为待核，退货及其他调整暂未自动入账。" />
         <el-form-item v-if="openingMode === 'zero'" style="margin-top:16px"><el-button :loading="previewLoading" :disabled="form.siteCode !== 'AE'" @click="previewHistory">试算历史数据</el-button></el-form-item>
         <div v-if="preview" class="preview-summary">已入仓 ASN {{ preview.asnCount }} 张 · FBN 已送达 {{ preview.salesCount }} 件 · 待核 {{ preview.issues.length }} 项
           <el-alert type="info" :closable="false" title="仅供核对：按正常实收减去已送达试算，尚未计入退货或其他库存调整，不会创建仓库或修改库存。" />
@@ -146,7 +146,7 @@ import { previewNoonHistory } from "@/api/noon/sellerlab"
 const { proxy } = getCurrentInstance()
 const router = useRouter()
 async function findInventoryBook(row) {
-  if (!row.isFbn || row.status !== 'INACTIVE') return
+  if (!row.isFbn) return
   const { data } = await bookApi.list(row.siteCode)
   return data.find(book => String(book.warehouse_id) === String(row.id))
 }
@@ -240,7 +240,7 @@ function submitForm() {
         .then(() => {
           open.value = false
           getList()
-          bookDialog.value.show(siteCode)
+          proxy.$modal.msgSuccess("仓库创建成功")
         }).finally(() => { creating.value = false })
       return
     }

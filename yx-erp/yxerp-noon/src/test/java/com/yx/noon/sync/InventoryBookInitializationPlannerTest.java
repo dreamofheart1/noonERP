@@ -19,7 +19,7 @@ class InventoryBookInitializationPlannerTest {
  @Test void flagsNegativeStock() {
   var asns=mock(InventoryBookAsnSource.class);var sales=mock(InventoryBookSalesSource.class);
   var time=Instant.parse("2026-01-01T00:00:00Z");
-  when(asns.load("AE")).thenReturn(new InventoryBookAsnSource.Receipts(List.of(),List.of()));
+  when(asns.load("AE",true)).thenReturn(new InventoryBookAsnSource.Receipts(List.of(),List.of()));
   when(sales.load("AE")).thenReturn(new InventoryBookSalesSource.Sales(List.of(new InventoryBookReplay.Event("SALE","1","S",-1,time)),List.of()));
   var plan=new InventoryBookInitializationPlanner(mock(InventoryBookOpeningLoader.class),asns,sales).plan("AE","ZERO",null,time);
   assertEquals(-1,plan.quantities().get("S"));assertEquals(1,plan.issues().size());

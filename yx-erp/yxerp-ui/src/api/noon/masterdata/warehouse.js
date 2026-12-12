@@ -36,5 +36,5 @@ export const bookApi = {
   create: data => request({ url: books, method: 'post', data, timeout: 180000 }),
   compare: (id, snapshotId) => request({ url: books + '/' + id, params: { snapshotId }, timeout: 60000 }),
   refresh: id => request({ url: books + '/' + id + '/refresh', method: 'post', timeout: 180000 }),
-  remove: id => request({ url: books + '/' + id, method: 'delete' })
+  remove: id => request({ url: books + '/' + id, method: 'delete', timeout: 120000 })
 }

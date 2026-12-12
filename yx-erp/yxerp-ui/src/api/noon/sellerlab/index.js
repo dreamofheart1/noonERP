@@ -114,3 +114,7 @@ export function getAsnInventoryConfirmation(params) {
 export function confirmAsnInventory(data) {
   return request({ url: '/noon/sellerlab/asn-link/inventory-confirmation', method: 'post', data })
 }
+
+export function listSalesStatuses(siteCode) {
+  return request({ url: BASE + '/sales/statuses', method: 'get', params: { siteCode } })
+}

@@ -39,7 +39,7 @@ public class InventoryBookCreationService {
             if (matches.size() != 1) throw new IllegalArgumentException("快照不存在或不属于该站点");
         }
         long warehouseId = warehouses.save(new WarehouseInput(request.warehouseCode(), site,
-                request.warehouseName(), "FBN", "FBN", true, "INACTIVE"));
+                request.warehouseName(), "FBN", "FBN", true, "ACTIVE"));
         jdbc.update("INSERT INTO noon_inventory_book(site_code,warehouse_id,opening_mode,opening_snapshot_id,status) VALUES(?,?,?,?,?)",
                 site, warehouseId, request.openingMode(), request.snapshotRunId(), "INITIALIZING");
         return warehouseId;

@@ -59,9 +59,13 @@ class InventoryBookServiceTest {
 
     @Test void identicalRefreshDoesNotPostAgain() throws Exception {
         setupEvent(4);
+        when(db.queryForList(contains("FROM md_partner_sku"),eq("AE")))
+                .thenReturn(List.of(Map.of("partner_sku","S","sku_id",21L)));
         service.refresh(3);
-        verify(db,never()).batchUpdate(anyString(),anyList());
-        verify(db).update(contains("SET quantities"),eq("{\"S\":4}"),eq("[]"),eq("TRIAL"),any(),eq(3L));
+        verify(db,never()).batchUpdate(contains("noon_inventory_book_event"),anyList());
+        verify(db).batchUpdate(contains("INSERT INTO inv_stock_ledger"),argThat((List<Object[]> rows) ->
+                Arrays.equals(rows.get(0),new Object[]{21L,11L,"AE",4})));
+        verify(db).update(contains("SET quantities=NULL"),eq("[]"),eq("TRIAL"),any(),eq(3L));
     }
 
     @Test void repeatedRefreshKeepsDeliveryWhenOrderNoLongerShowsDelivered() throws Exception {
@@ -70,10 +74,14 @@ class InventoryBookServiceTest {
                 "source_type","SALE","source_id","item-1","partner_sku","S","qty_change",-1,"occurred_at",time.toString())));
         when(planner.plan(eq("AE"),eq("ZERO"),isNull(),any())).thenReturn(
                 new InventoryBookInitializationPlanner.Plan(null,time,Map.of("S",10),List.of(),List.of()));
+        when(db.queryForList(contains("FROM md_partner_sku"),eq("AE")))
+                .thenReturn(List.of(Map.of("partner_sku","S","sku_id",21L)));
         service.refresh(3);
         service.refresh(3);
-        verify(db,never()).batchUpdate(anyString(),anyList());
-        verify(db,times(2)).update(contains("SET quantities"),eq("{\"S\":9}"),contains("已确认销售"),eq("REVIEW"),any(),eq(3L));
+        verify(db,never()).batchUpdate(contains("noon_inventory_book_event"),anyList());
+        verify(db,times(2)).batchUpdate(contains("INSERT INTO inv_stock_ledger"),argThat((List<Object[]> rows) ->
+                Arrays.equals(rows.get(0),new Object[]{21L,11L,"AE",9})));
+        verify(db,times(2)).update(contains("SET quantities=NULL"),contains("已确认销售"),eq("REVIEW"),any(),eq(3L));
     }
 
     @Test void replacesCorrectedEventForOneBook() throws Exception {
@@ -90,6 +98,7 @@ class InventoryBookServiceTest {
         setupBook();
         when(db.update("DELETE FROM noon_inventory_book WHERE book_id=?",3L)).thenReturn(1);
         service.remove(3);
+        verify(db).update("DELETE FROM inv_stock_ledger WHERE warehouse_id=? AND site_code=?",11L,"AE");
         verify(db).update("DELETE FROM noon_inventory_book_event WHERE book_id=?",3L);
         verify(warehouses).delete(11L);
     }

@@ -20,6 +20,10 @@ public class InventoryBookAsnSource {
     public InventoryBookAsnSource(JdbcTemplate jdbc,SiteAuthGuard guard){this.jdbc=jdbc;this.guard=guard;}
 
     public Receipts load(String siteCode) {
+        return load(siteCode, false);
+    }
+
+    public Receipts load(String siteCode, boolean includeUndated) {
         String site=NoonSellerLabClient.requireSite(siteCode);
         guard.requireSite(site);
         var events=new ArrayList<InventoryBookReplay.Event>();
@@ -49,7 +53,13 @@ public class InventoryBookAsnSource {
                     String id=row.path("id_partner_asn_received_line").asText(),raw=row.path("created_at").asText();
                     Instant when;
                     try { when=OffsetDateTime.parse(raw).toInstant(); }
-                    catch(Exception e) {issues.add(new Issue(nr,partner+"：收货时间缺少可确认的时区"));continue;}
+                    catch(Exception e) {
+                        if (!includeUndated) {
+                            issues.add(new Issue(nr,partner+"：收货时间缺少可确认的时区"));
+                            continue;
+                        }
+                        when = Instant.EPOCH;
+                    }
                     events.add(new InventoryBookReplay.Event("ASN",nr+":"+id,partner,quantity,when));
                 }
             } catch(Exception e) {issues.add(new Issue(nr,e instanceof IllegalArgumentException?e.getMessage():"明细缺失或格式错误"));}

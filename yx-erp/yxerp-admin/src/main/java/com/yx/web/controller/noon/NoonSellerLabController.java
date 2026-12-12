@@ -135,9 +135,17 @@ public class NoonSellerLabController
                                 @RequestParam(defaultValue = "0") int offset,
                                 @RequestParam(defaultValue = "50") int limit,
                                 @RequestParam(required = false) String fromDate,
-                                @RequestParam(required = false) String toDate)
+                                @RequestParam(required = false) String toDate,
+                                @RequestParam(required = false) String partnerSku,
+                                @RequestParam(required = false) String status)
     {
-        return AjaxResult.success(service.listSales(siteCode, offset, Math.min(Math.max(limit, 1), 200), fromDate, toDate));
+        return AjaxResult.success(service.listSales(siteCode, offset, Math.min(Math.max(limit, 1), 200), fromDate, toDate, partnerSku, status));
+    }
+
+    @PreAuthorize("@ss.hasPermi('noon:sales:order:list')")
+    @GetMapping("/sales/statuses")
+    public AjaxResult salesStatuses(@RequestParam String siteCode) {
+        return AjaxResult.success(service.listSalesStatuses(siteCode));
     }
 
     @PreAuthorize("@ss.hasPermi('noon:masterdata:warehouse:list')")

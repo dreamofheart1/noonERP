@@ -13,5 +13,8 @@ class InventoryBookAsnSourceTest {
   when(db.queryForList(anyString(),eq("AE"))).thenReturn(List.of(Map.of("platform_asn_nr","A","items_json",doc,"confirmed_rows","[{\"partnerSku\":\"S\",\"sku\":\"N\",\"confirmed\":2}]")));
   var result=new InventoryBookAsnSource(db,mock(SiteAuthGuard.class)).load("AE");
   assertEquals(1,result.events().size());assertEquals(1,result.events().get(0).change());assertEquals(1,result.issues().size());
+  var zero = new InventoryBookAsnSource(db,mock(SiteAuthGuard.class)).load("AE", true);
+  assertEquals(2, zero.events().size());
+  assertTrue(zero.issues().isEmpty());
  }
 }

@@ -7,9 +7,15 @@
 
     <el-form :inline="true" style="margin-top:12px">
       <el-form-item label="站点">
-        <el-select v-model="queryParams.siteCode" style="width:100px" :disabled="syncing">
+        <el-select v-model="queryParams.siteCode" style="width:100px" :disabled="syncing" @change="onSiteChange">
           <el-option label="AE" value="AE" />
           <el-option label="SA" value="SA" />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="Partner SKU"><el-input v-model="queryParams.partnerSku" clearable placeholder="输入商品编码" @keyup.enter="handleQuery" /></el-form-item>
+      <el-form-item label="状态">
+        <el-select v-model="queryParams.status" clearable placeholder="全部状态" style="width:160px">
+          <el-option v-for="status in salesStatuses" :key="status" :label="status" :value="status" />
         </el-select>
       </el-form-item>
       <el-form-item label="开始日期"><el-date-picker v-model="dateRange[0]" :disabled="syncing" type="date" value-format="YYYY-MM-DD" placeholder="开始" /></el-form-item>
@@ -45,7 +51,7 @@
 </template>
 
 <script setup name="NoonSalesList">
-import { listSalesItems, startSalesSync, salesSyncProgress } from '@/api/noon/sellerlab'
+import { listSalesStatuses, listSalesItems, startSalesSync, salesSyncProgress } from '@/api/noon/sellerlab'
 const { proxy } = getCurrentInstance()
 const rows = ref([])
 const total = ref(0)
@@ -57,7 +63,20 @@ let pollTimer = null
 let pollVersion = 0
 const dateRange = ref([])
 const maxPages = ref(5)
-const queryParams = ref({ pageNum: 1, limit: 50, siteCode: 'AE' })
+const queryParams = ref({ pageNum: 1, limit: 50, siteCode: 'AE', partnerSku: '', status: '' })
+
+const salesStatuses = ref([])
+async function loadSalesStatuses() {
+  const site = queryParams.value.siteCode
+  const result = await listSalesStatuses(site)
+  if (site === queryParams.value.siteCode) salesStatuses.value = result.data || []
+}
+function onSiteChange() {
+  queryParams.value.status = ''
+  salesStatuses.value = []
+  loadSalesStatuses()
+}
+loadSalesStatuses()
 
 function getList() {
   loading.value = true

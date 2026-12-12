@@ -244,12 +244,12 @@ public class WarehouseService
     }
 
     private void requireOrdinaryWarehouse(WarehouseRow row) {
-        if (!Boolean.TRUE.equals(row.isFbn()) || !"INACTIVE".equals(row.status())) return;
+        if (!Boolean.TRUE.equals(row.isFbn())) return;
         Integer exists = jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.tables "
                 + "WHERE table_schema=DATABASE() AND table_name='noon_inventory_book'", Integer.class);
         if (exists != null && exists > 0 && jdbc.queryForObject(
                 "SELECT COUNT(*) FROM noon_inventory_book WHERE warehouse_id=?", Integer.class, row.id()) > 0)
-            throw new IllegalArgumentException("独立试算仓不能修改或启用，请在实收账本中管理");
+            throw new IllegalArgumentException("实收仓不能通过此入口修改，请在实收账本中管理");
     }
 
     private WarehouseRow lockExisting(long id)

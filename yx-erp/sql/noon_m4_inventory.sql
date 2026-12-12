@@ -57,7 +57,7 @@ CREATE TABLE IF NOT EXISTS inv_stock_ledger (
   updated_at      DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
   UNIQUE KEY uk_sku_wh (sku_id, warehouse_id),
   KEY idx_site (site_code),
-  CONSTRAINT chk_ledger_qty CHECK (qty_available >= 0 AND qty_in_transit >= 0 AND qty_reserved >= 0 AND qty_unsellable >= 0)
+  CONSTRAINT chk_ledger_qty CHECK (qty_in_transit >= 0 AND qty_reserved >= 0 AND qty_unsellable >= 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='库存四态台账';
 
 -- -----------------------------------------------------------------------------

@@ -339,7 +339,7 @@ public class InboundService
         Integer hasBookTable = jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.tables "
                 + "WHERE table_schema=DATABASE() AND table_name='noon_inventory_book'", Integer.class);
         if (hasBookTable != null && hasBookTable > 0) {
-            var books = jdbc.queryForList("SELECT book_id FROM noon_inventory_book WHERE warehouse_id=? AND site_code=?",
+            var books = jdbc.queryForList("SELECT book_id FROM noon_inventory_book WHERE warehouse_id=? AND site_code=? AND quantities IS NOT NULL",
                     Long.class, warehouseId, site);
             if (!books.isEmpty()) return inventoryBookStock(books.get(0), site, q, term, offset, size);
         }
