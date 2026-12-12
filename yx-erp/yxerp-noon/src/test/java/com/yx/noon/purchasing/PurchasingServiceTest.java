@@ -52,7 +52,6 @@ class PurchasingServiceTest
     private AnnotationConfigApplicationContext context;
     private JdbcTemplate jdbc;
     private SupplierService supplierService;
-    private QuotationService quotationService;
     private OrderService orderService;
     private ReceiptService receiptService;
 
@@ -72,7 +71,6 @@ class PurchasingServiceTest
 
         createPurchasingTables();
         supplierService = context.getBean(SupplierService.class);
-        quotationService = context.getBean(QuotationService.class);
         orderService = context.getBean(OrderService.class);
         receiptService = context.getBean(ReceiptService.class);
     }
@@ -152,168 +150,6 @@ class PurchasingServiceTest
     }
 
     // -------------------------------------------------------------- 报价（4.2）
-
-    @Test
-    void quotationHistoryEffectivePriceAndReferenceIntegrity()
-    {
-        login(1L);
-        long sku = newSku("SKU-Q1", "ACTIVE");
-        long skuInactive = newSku("SKU-Q2", "INACTIVE");
-        long supplier = newSupplier("SUP-Q1", "Quote Supplier");
-        long supplierInactive = newSupplier("SUP-Q2", "Stopped Supplier");
-        supplierService.setStatus(supplierInactive, "INACTIVE");
-
-        long v1 = quotationService.save(new QuotationInput(sku, supplier, new BigDecimal("10.0000"), "CNY",
-                100, 7, "2026-01-01", "2026-07-01"));
-        assertEquals("2026-01-01", quotationService.get(v1).effectiveFrom());
-        assertEquals("2026-07-01", quotationService.get(v1).effectiveTo());
-
-        QuotationRow atMarch = quotationService.effectivePrice(sku, supplier,
-                java.time.LocalDate.parse("2026-03-01"));
-        assertEquals(0, new BigDecimal("10").compareTo(atMarch.unitPrice()), "有效区间内取 v1");
-        assertNull(quotationService.effectivePrice(sku, supplier, java.time.LocalDate.parse("2025-12-31")),
-                "生效日之前无报价");
-        assertNull(quotationService.effectivePrice(sku, supplier, java.time.LocalDate.parse("2026-07-01")),
-                "effective_to 不含端点（右开区间）");
-
-        // 改价用新 effective_from 插入新行（旧行保留，不物理删除）
-        long v2 = quotationService.save(new QuotationInput(sku, supplier, new BigDecimal("12.0000"), "CNY",
-                100, 7, "2026-07-01", null));
-        assertEquals(0, new BigDecimal("12").compareTo(
-                quotationService.effectivePrice(sku, supplier, java.time.LocalDate.parse("2026-08-01")).unitPrice()));
-        assertEquals(0, new BigDecimal("10").compareTo(
-                quotationService.effectivePrice(sku, supplier, java.time.LocalDate.parse("2026-06-30")).unitPrice()));
-        assertEquals(2, quotationService.list(null, 0, 10, new QuotationQuery(sku, supplier, null, null)).total(),
-                "历史版本保留两行");
-
-        IllegalArgumentException overlap = assertThrows(IllegalArgumentException.class,
-                () -> quotationService.save(new QuotationInput(sku, supplier, new BigDecimal("9"), "CNY",
-                        0, 0, "2026-03-01", "2026-05-01")));
-        assertTrue(overlap.getMessage().contains("重叠"), overlap.getMessage());
-
-        IllegalArgumentException dupVersion = assertThrows(IllegalArgumentException.class,
-                () -> quotationService.save(new QuotationInput(sku, supplier, new BigDecimal("11"), "CNY",
-                        0, 0, "2026-01-01", null)));
-        assertTrue(dupVersion.getMessage().contains("重叠"), "同一 effective_from 必与已有版本相交: "
-                + dupVersion.getMessage());
-
-        IllegalArgumentException badDate = assertThrows(IllegalArgumentException.class,
-                () -> quotationService.save(new QuotationInput(sku, supplier, new BigDecimal("9"), "CNY",
-                        0, 0, "2026/01/02", null)));
-        assertTrue(badDate.getMessage().contains("yyyy-MM-dd"), badDate.getMessage());
-        IllegalArgumentException badRange = assertThrows(IllegalArgumentException.class,
-                () -> quotationService.save(new QuotationInput(sku, supplier, new BigDecimal("9"), "CNY",
-                        0, 0, "2026-09-01", "2026-09-01")));
-        assertTrue(badRange.getMessage().contains("晚于"), badRange.getMessage());
-
-        // 引用完整性：孤儿/停用
-        IllegalArgumentException orphanSku = assertThrows(IllegalArgumentException.class,
-                () -> quotationService.save(new QuotationInput(9999L, supplier, new BigDecimal("9"), "CNY",
-                        0, 0, "2026-10-01", null)));
-        assertTrue(orphanSku.getMessage().contains("SKU 不存在"), orphanSku.getMessage());
-        IllegalArgumentException orphanSupplier = assertThrows(IllegalArgumentException.class,
-                () -> quotationService.save(new QuotationInput(sku, 9999L, new BigDecimal("9"), "CNY",
-                        0, 0, "2026-10-01", null)));
-        assertTrue(orphanSupplier.getMessage().contains("供应商不存在"), orphanSupplier.getMessage());
-        IllegalArgumentException inactiveSku = assertThrows(IllegalArgumentException.class,
-                () -> quotationService.save(new QuotationInput(skuInactive, supplier, new BigDecimal("9"), "CNY",
-                        0, 0, "2026-10-01", null)));
-        assertTrue(inactiveSku.getMessage().contains("已停用"), inactiveSku.getMessage());
-        IllegalArgumentException inactiveSupplier = assertThrows(IllegalArgumentException.class,
-                () -> quotationService.save(new QuotationInput(sku, supplierInactive, new BigDecimal("9"), "CNY",
-                        0, 0, "2026-10-01", null)));
-        assertTrue(inactiveSupplier.getMessage().contains("已停用"), inactiveSupplier.getMessage());
-
-        IllegalArgumentException zeroPrice = assertThrows(IllegalArgumentException.class,
-                () -> quotationService.save(new QuotationInput(sku, supplier, BigDecimal.ZERO, "CNY",
-                        0, 0, "2026-11-01", null)));
-        assertTrue(zeroPrice.getMessage().contains("大于 0"), zeroPrice.getMessage());
-        IllegalArgumentException badCurrency = assertThrows(IllegalArgumentException.class,
-                () -> quotationService.save(new QuotationInput(sku, supplier, new BigDecimal("9"), "AEDX",
-                        0, 0, "2026-11-01", null)));
-        assertTrue(badCurrency.getMessage().contains("3 位"), badCurrency.getMessage());
-        IllegalArgumentException negativeMoq = assertThrows(IllegalArgumentException.class,
-                () -> quotationService.save(new QuotationInput(sku, supplier, new BigDecimal("9"), "CNY",
-                        -1, 0, "2026-11-01", null)));
-        assertTrue(negativeMoq.getMessage().contains("moq"), negativeMoq.getMessage());
-
-        // 旧单快照：报价改价后既有采购单 unit_price 不变
-        long order = orderService.save(new OrderInput("PO-SNAP", supplier, "AE", "CNY", "MANUAL", null,
-                List.of(new OrderItemInput(sku, 10, new BigDecimal("10.0000"), "CNY", BigDecimal.ONE))));
-        assertEquals(0, new BigDecimal("100.0000").compareTo(orderService.get(order).totalAmount()));
-        quotationService.update(v2, new QuotationInput(sku, supplier, new BigDecimal("12.0000"), "CNY",
-                100, 7, "2026-07-01", "2026-11-01"));
-        quotationService.save(new QuotationInput(sku, supplier, new BigDecimal("15.0000"), "CNY",
-                0, 0, "2026-11-01", null));
-        assertEquals(0, new BigDecimal("15").compareTo(quotationService.effectivePrice(sku, supplier,
-                java.time.LocalDate.parse("2026-12-01")).unitPrice()), "新版本生效");
-        assertEquals(0, new BigDecimal("10.0000").compareTo(
-                orderService.get(order).items().get(0).unitPrice()), "旧单单价快照不随报价变动");
-        assertEquals(0, new BigDecimal("100.0000").compareTo(orderService.get(order).totalAmount()));
-
-        // 读授权：普通用户可读全部；空授权零行；写仅超管
-        login(2L);
-        assertEquals(3, quotationService.list(null, 0, 10, new QuotationQuery(null, null, null, null)).total());
-        assertThrows(AccessDeniedException.class, () -> quotationService.save(
-                new QuotationInput(sku, supplier, new BigDecimal("9"), "CNY", 0, 0, "2027-01-01", null)));
-        login(3L);
-        assertEquals(0, quotationService.list(null, 0, 10, null).total(), "空授权零行");
-        assertThrows(AccessDeniedException.class, () -> quotationService.get(v1));
-        assertThrows(AccessDeniedException.class, () -> quotationService.effectivePrice(sku, supplier, null));
-    }
-
-    /**
-     * v2 §9.2 组合串行化锁（H2）：save 先建/锁组合行；update 改组合时 old 与 new 两个组合都持锁，
-     * 旧组合释放后可新增不重叠价，新组合仍受 requireNoOverlap 保护；校验失败的锁行随事务回滚不残留。
-     */
-    @Test
-    void quotationCombinationLockCoversSaveAndUpdate()
-    {
-        login(1L);
-        long skuA = newSku("SKU-LK1", "ACTIVE");
-        long skuB = newSku("SKU-LK2", "ACTIVE");
-        long supplier = newSupplier("SUP-LK1", "Lock Supplier");
-        long supplier2 = newSupplier("SUP-LK2", "Rollback Supplier");
-
-        long row = quotationService.save(new QuotationInput(skuA, supplier, new BigDecimal("10.0000"), "CNY",
-                100, 7, "2026-01-01", "2026-07-01"));
-        assertEquals(1, lockCount(skuA, supplier), "save 必须为该组合建锁行");
-
-        // 改组合 skuA→skuB：old 与 new 两个组合都要加锁（锁行均存在）
-        quotationService.update(row, new QuotationInput(skuB, supplier, new BigDecimal("11.0000"), "CNY",
-                100, 7, "2026-01-01", "2026-07-01"));
-        assertEquals(skuB, quotationService.get(row).skuId());
-        assertEquals(1, lockCount(skuA, supplier), "旧组合锁行保留（锁已随提交释放）");
-        assertEquals(1, lockCount(skuB, supplier), "新组合锁行必须存在（改组合需锁 new 组合）");
-
-        // 旧组合已无占用行：可新增不重叠价（若仍残留行会命中「区间重叠」）
-        long oldComboNew = quotationService.save(new QuotationInput(skuA, supplier, new BigDecimal("12.0000"),
-                "CNY", 0, 0, "2026-07-01", null));
-        assertEquals(0, new BigDecimal("12").compareTo(quotationService.effectivePrice(skuA, supplier,
-                java.time.LocalDate.parse("2026-08-01")).unitPrice()), "旧组合可独立新增新版本");
-        assertEquals(oldComboNew, quotationService.list(null, 0, 10,
-                new QuotationQuery(skuA, supplier, null, null)).rows().get(0).id(), "旧组合新增行 id 回读");
-        assertEquals(1, quotationService.list(null, 0, 10, new QuotationQuery(skuA, supplier, null, null)).total(),
-                "旧组合只有新版本一行");
-
-        // 新组合仍受 requireNoOverlap 保护（锁不替代第二道防线）
-        IllegalArgumentException overlap = assertThrows(IllegalArgumentException.class,
-                () -> quotationService.save(new QuotationInput(skuB, supplier, new BigDecimal("9"), "CNY",
-                        0, 0, "2026-03-01", "2026-05-01")));
-        assertTrue(overlap.getMessage().contains("重叠"), overlap.getMessage());
-
-        // 锁行已存在的组合再 save：DuplicateKeyException 被忽略，仍可正常写入
-        long nextVersion = quotationService.save(new QuotationInput(skuB, supplier, new BigDecimal("13.0000"),
-                "CNY", 0, 0, "2026-07-01", null));
-        assertTrue(nextVersion > 0);
-        assertEquals(2, quotationService.list(null, 0, 10, new QuotationQuery(skuB, supplier, null, null)).total());
-
-        // 校验失败（非法日期）在建锁行之后：锁行必须随事务回滚，不残留
-        assertThrows(IllegalArgumentException.class,
-                () -> quotationService.save(new QuotationInput(skuA, supplier2, new BigDecimal("9"), "CNY",
-                        0, 0, "2026/01/02", null)));
-        assertEquals(0, lockCount(skuA, supplier2), "失败事务不得残留组合锁行");
-    }
 
     // ------------------------------------------------------------ 采购单（4.3）
 
@@ -943,17 +779,13 @@ class PurchasingServiceTest
         long sku = newSku("SKU-A1", "ACTIVE");
         long supplier = newSupplier("SUP-A1", "Audit Supplier");
         supplierService.update(supplier, new SupplierInput("SUP-A1", "Audit Supplied", null, "ACTIVE"));
-        long quotation = quotationService.save(new QuotationInput(sku, supplier, new BigDecimal("9.0000"),
-                "CNY", 0, 0, "2026-01-01", null));
-        quotationService.update(quotation, new QuotationInput(sku, supplier, new BigDecimal("9.5000"),
-                "CNY", 0, 0, "2026-01-01", null));
         long order = orderService.save(new OrderInput("PO-AUD-1", supplier, "AE", "CNY", null, null,
                 List.of(new OrderItemInput(sku, 4, new BigDecimal("9.5000"), "CNY", BigDecimal.ONE))));
         orderService.confirm(order);
         receiptService.receive(new ReceiptInput(order,
                 List.of(new ReceiptLineInput(orderService.get(order).items().get(0).id(), 2)), rid()));
 
-        for (String entity : new String[]{PurchasingAudit.ENTITY_SUPPLIER, PurchasingAudit.ENTITY_QUOTATION,
+        for (String entity : new String[]{PurchasingAudit.ENTITY_SUPPLIER,
                 PurchasingAudit.ENTITY_ORDER, PurchasingAudit.ENTITY_RECEIPT})
         {
             assertTrue(jdbc.queryForObject("select count(*) from noon_m3_audit_log where entity_type=?",
@@ -980,9 +812,6 @@ class PurchasingServiceTest
         assertThrows(IllegalArgumentException.class,
                 () -> receiptService.receive(new ReceiptInput(order,
                         List.of(new ReceiptLineInput(orderService.get(order).items().get(0).id(), 3)), rid())));
-        assertThrows(IllegalArgumentException.class,
-                () -> quotationService.save(new QuotationInput(sku, supplier, new BigDecimal("9"), "CNY",
-                        0, 0, "2026-01-01", null)));
         assertEquals(beforeCount, auditCount(), "失败写入/校验不得留下审计（同事务回滚）");
     }
 
@@ -1035,12 +864,6 @@ class PurchasingServiceTest
         return "r-" + UUID.randomUUID();
     }
 
-    private int lockCount(long skuId, long supplierId)
-    {
-        return jdbc.queryForObject("select count(*) from noon_m3_quotation_lock "
-                + "where sku_id=? and supplier_id=?", Integer.class, skuId, supplierId);
-    }
-
     private static <T> List<Long> ids(List<T> rows, Function<T, Long> id)
     {
         return rows.stream().map(id).toList();
@@ -1088,12 +911,6 @@ class PurchasingServiceTest
                 + "contact_json varchar(4000), status varchar(16) not null default 'ACTIVE', "
                 + "created_at timestamp(3) not null default current_timestamp(3), "
                 + "constraint uk_supplier_no unique(supplier_no))");
-        jdbc.execute("create table md_sku_supplier (id bigint auto_increment primary key, sku_id bigint not null, "
-                + "supplier_id bigint not null, unit_price decimal(18,4) not null, "
-                + "currency char(3) not null default 'CNY', moq int default 0, lead_time_days int default 0, "
-                + "effective_from date not null, effective_to date, "
-                + "created_at timestamp(3) not null default current_timestamp(3), "
-                + "constraint uk_sku_sup_eff unique(sku_id,supplier_id,effective_from))");
         jdbc.execute("create table pur_order (id bigint auto_increment primary key, order_no varchar(64) not null, "
                 + "supplier_id bigint, site_code varchar(16) not null, currency char(3) not null default 'CNY', "
                 + "total_amount decimal(18,4) default 0, paid_amount decimal(18,2), status varchar(24) not null default 'DRAFT', "
@@ -1118,9 +935,6 @@ class PurchasingServiceTest
                 + "order_id bigint not null, operator_id bigint, content_fingerprint char(64) not null, "
                 + "status varchar(16) not null default 'PENDING', "
                 + "result_json varchar(10000), created_at timestamp(3) not null default current_timestamp(3))");
-        // v2 §9.2：报价组合串行化锁表（组合主键，冲突需触发 DuplicateKeyException）。
-        jdbc.execute("create table noon_m3_quotation_lock (sku_id bigint not null, supplier_id bigint not null, "
-                + "primary key(sku_id,supplier_id))");
     }
 
     @Configuration
@@ -1162,10 +976,6 @@ class PurchasingServiceTest
         @Bean
         SupplierService supplierService(JdbcTemplate jdbcTemplate, SiteAuthGuard guard, PurchasingAudit audit)
         { return new SupplierService(jdbcTemplate, guard, audit); }
-
-        @Bean
-        QuotationService quotationService(JdbcTemplate jdbcTemplate, SiteAuthGuard guard, PurchasingAudit audit)
-        { return new QuotationService(jdbcTemplate, guard, audit); }
 
         @Bean
         OrderService orderService(JdbcTemplate jdbcTemplate, SiteAuthGuard guard, PurchasingAudit audit)

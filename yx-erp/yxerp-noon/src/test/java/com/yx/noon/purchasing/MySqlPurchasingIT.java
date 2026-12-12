@@ -70,7 +70,6 @@ class MySqlPurchasingIT
     private JdbcTemplate jdbc;
     private TransactionTemplate tx;
     private SupplierService supplierService;
-    private QuotationService quotationService;
     private OrderService orderService;
     private ReceiptService receiptService;
 
@@ -97,7 +96,6 @@ class MySqlPurchasingIT
         grant(2L, "AE");
 
         supplierService = context.getBean(SupplierService.class);
-        quotationService = context.getBean(QuotationService.class);
         orderService = context.getBean(OrderService.class);
         receiptService = context.getBean(ReceiptService.class);
         login(1L);
@@ -122,11 +120,11 @@ class MySqlPurchasingIT
     void migrationIsIdempotentAndRealConstraintsHold()
     {
         runSqlFileUnchecked("../sql/noon_m3_purchasing.sql"); // 第二次：幂等
-        assertEquals(8, jdbc.queryForObject("select count(*) from information_schema.tables "
-                + "where table_schema=database() and table_name in ('md_supplier','md_sku_supplier',"
+        assertEquals(6, jdbc.queryForObject("select count(*) from information_schema.tables "
+                + "where table_schema=database() and table_name in ('md_supplier',"
                 + "'pur_order','pur_order_item','noon_m3_receipt','noon_m3_audit_log',"
-                + "'noon_m3_receipt_request','noon_m3_quotation_lock')", Integer.class),
-                "4 张业务表 + 收货明细 + M3 审计表 + v2 幂等请求头/报价组合锁表应存在");
+                + "'noon_m3_receipt_request')", Integer.class),
+                "供应商、采购、收货和审计表应存在");
 
         long sku = newSku("SKU-IT-1");
         long supplier = supplierService.save(new SupplierInput("SUP-IT-1", "IT Supplier", null, null));
@@ -177,8 +175,6 @@ class MySqlPurchasingIT
     {
         long sku = newSku("SKU-IT-2");
         long supplier = supplierService.save(new SupplierInput("SUP-IT-2", "Rollback Supplier", null, null));
-        long quotation = quotationService.save(new QuotationInput(sku, supplier, new BigDecimal("10.0000"),
-                "CNY", 100, 7, "2026-01-01", null));
         long order = confirmedOrder("PO-IT-2", supplier, sku, 4);
 
         ReceiptResult part = receiptService.receive(new ReceiptInput(order,
@@ -218,17 +214,6 @@ class MySqlPurchasingIT
                 List.of(new ReceiptLineInput(orderService.get(order).items().get(0).id(), 1)), rid()));
         assertEquals("RECEIVED", orderService.get(order).status());
         assertEquals(auditBefore + 1, auditCount());
-        assertEquals(0, new BigDecimal("10.0000").compareTo(quotationService.effectivePrice(sku, supplier,
-                java.time.LocalDate.parse("2026-06-01")).unitPrice()));
-        assertEquals(quotation, quotationService.effectivePrice(sku, supplier,
-                java.time.LocalDate.parse("2026-06-01")).id());
-
-        // 惰性删除/改价：新增版本不物理删除旧行
-        quotationService.update(quotation, new QuotationInput(sku, supplier, new BigDecimal("10.0000"),
-                "CNY", 100, 7, "2026-01-01", "2026-09-01"));
-        quotationService.save(new QuotationInput(sku, supplier, new BigDecimal("11.0000"), "CNY",
-                100, 7, "2026-09-01", null));
-        assertEquals(2, quotationService.list(null, 0, 10, new QuotationQuery(sku, supplier, null, null)).total());
     }
 
     @Test
@@ -347,60 +332,6 @@ class MySqlPurchasingIT
         assertEquals(0, jdbc.queryForObject("select count(*) from noon_m3_receipt_request "
                 + "where request_id=? and status<>'DONE'", Integer.class, requestId), "请求行必须收敛为 DONE");
         assertEquals("PARTIAL_RECEIVED", orderService.get(order).status());
-    }
-
-    /**
-     * v2 §9.2 真库并发报价：两线程同一 (sku,supplier)、不同 effective_from 且区间重叠 → 恰好 1 成功 1 失败；
-     * 组合锁串行化后后者读到前者提交的行由 requireNoOverlap 拒绝，不会产生交叉区间。
-     */
-    @Test
-    void concurrentOverlappingQuotationOnlyOneSucceeds() throws Exception
-    {
-        long sku = newSku("SKU-IT-5");
-        long supplier = supplierService.save(new SupplierInput("SUP-IT-5", "Quote Race Supplier", null, null));
-
-        ExecutorService pool = Executors.newFixedThreadPool(2);
-        CountDownLatch ready = new CountDownLatch(2);
-        CountDownLatch go = new CountDownLatch(1);
-        List<QuotationInput> inputs = List.of(
-                new QuotationInput(sku, supplier, new BigDecimal("10.0000"), "CNY", 0, 0, "2026-01-01", "2026-06-01"),
-                new QuotationInput(sku, supplier, new BigDecimal("11.0000"), "CNY", 0, 0, "2026-03-01", null));
-        List<Callable<String>> attempts = inputs.stream().<Callable<String>>map(in -> () ->
-        {
-            login(1L);
-            ready.countDown();
-            go.await(10, TimeUnit.SECONDS);
-            try
-            {
-                tx.execute(status -> {
-                    quotationService.save(in);
-                    return null;
-                });
-                return "OK";
-            }
-            catch (IllegalArgumentException e)
-            {
-                return "REJECT:" + e.getMessage();
-            }
-            finally
-            {
-                SecurityContextHolder.clearContext();
-            }
-        }).toList();
-
-        List<Future<String>> futures = new ArrayList<>();
-        for (Callable<String> task : attempts) futures.add(pool.submit(task));
-        ready.await(10, TimeUnit.SECONDS);
-        go.countDown();
-        List<String> results = new ArrayList<>();
-        for (Future<String> future : futures) results.add(future.get(30, TimeUnit.SECONDS));
-        pool.shutdown();
-
-        assertEquals(1, results.stream().filter("OK"::equals).count(), "并发重叠报价只能一个成功: " + results);
-        String rejected = results.stream().filter(r -> r.startsWith("REJECT:")).findFirst().orElse("");
-        assertTrue(rejected.contains("重叠"), "失败方必须是区间重叠 400: " + rejected);
-        assertEquals(1, quotationService.list(null, 0, 10, new QuotationQuery(sku, supplier, null, null)).total(),
-                "同组合最终只落一行报价（无交叉区间）");
     }
 
     /**
@@ -628,8 +559,8 @@ class MySqlPurchasingIT
     private void clean()
     {
         // 只清本 IT 造的数据，不动隔离库内可能存在的其他种子
-        for (String table : new String[]{"noon_m3_receipt_request", "noon_m3_quotation_lock",
-                "noon_m3_receipt", "pur_order_item", "pur_order", "md_sku_supplier", "noon_m3_audit_log"})
+        for (String table : new String[]{"noon_m3_receipt_request",
+                "noon_m3_receipt", "pur_order_item", "pur_order", "noon_m3_audit_log"})
             jdbc.execute("delete from " + table);
         jdbc.execute("delete from md_supplier where supplier_no like 'SUP-IT-%'");
         jdbc.execute("delete from md_sku where sku_code like 'SKU-IT-%'");
@@ -784,10 +715,6 @@ class MySqlPurchasingIT
         @Bean
         SupplierService supplierService(JdbcTemplate jdbcTemplate, SiteAuthGuard guard, PurchasingAudit audit)
         { return new SupplierService(jdbcTemplate, guard, audit); }
-
-        @Bean
-        QuotationService quotationService(JdbcTemplate jdbcTemplate, SiteAuthGuard guard, PurchasingAudit audit)
-        { return new QuotationService(jdbcTemplate, guard, audit); }
 
         @Bean
         OrderService orderService(JdbcTemplate jdbcTemplate, SiteAuthGuard guard, PurchasingAudit audit)

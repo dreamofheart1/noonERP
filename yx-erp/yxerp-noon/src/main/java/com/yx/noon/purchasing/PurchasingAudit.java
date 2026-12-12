@@ -22,7 +22,6 @@ import org.springframework.stereotype.Component;
 public class PurchasingAudit
 {
     static final String ENTITY_SUPPLIER = "SUPPLIER";
-    static final String ENTITY_QUOTATION = "QUOTATION";
     static final String ENTITY_ORDER = "PUR_ORDER";
     static final String ENTITY_RECEIPT = "RECEIPT";
 

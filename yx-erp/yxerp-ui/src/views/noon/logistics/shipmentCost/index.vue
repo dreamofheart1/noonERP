@@ -18,7 +18,7 @@
       <el-table-column label="运费" width="130"><template #default="s">{{ s.row.freight_amount == null ? '未填写' : `${s.row.freight_amount} ${s.row.currency}` }}</template></el-table-column>
       <el-table-column label="操作" min-width="350"><template #default="s">
         <el-button link type="primary" @click="router.push('/noon-logistics/first-leg-detail/' + s.row.id)">详情</el-button>
-        <el-button v-if="s.row.status==='ARRIVED'" link type="success" v-hasPermi="['noon:inventory:asn:create']" @click="router.push({path:'/noon-inbound/asn',query:{firstLegId:s.row.id,firstLegSite:s.row.site_code}})">新建 ASN</el-button>
+        <el-button v-if="s.row.status==='ARRIVED'" link type="success" v-hasPermi="['noon:inventory:asn:create']" @click="router.push({path:'/noon-logistics/asn',query:{firstLegId:s.row.id,firstLegSite:s.row.site_code}})">新建 ASN</el-button>
         <el-button v-if="s.row.status!=='CANCELLED'" link type="primary" v-hasPermi="['noon:inventory:shipment:create']" @click="editFirstLeg(s.row)">修改</el-button>
         <el-button v-if="s.row.status==='DRAFT'" link type="primary" v-hasPermi="['noon:inventory:shipment:create']" @click="transitionFirstLeg(s.row,'ship')">确认发运</el-button>
         <el-button v-if="s.row.status==='DRAFT'" link type="danger" v-hasPermi="['noon:inventory:shipment:create']" @click="transitionFirstLeg(s.row,'cancel')">取消</el-button>

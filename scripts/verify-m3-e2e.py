@@ -4,7 +4,7 @@
 聚焦 Codex 要求的关键流程与风险（常规页面细节采取合理抽查）：
   1) 状态机：DRAFT→CONFIRMED→PARTIAL_RECEIVED→RECEIVED→CLOSED 及非法跳转拒绝
   2) 部分收货数量守恒：超收 400、累计≤订购（并发安全留给真库 IT）
-  3) 历史价格与成本口径：报价版本化旧单快照不变；成本只含采购价（CNY fx=1、外币换算）
+  3) 采购单成本口径：成本只含实际采购价（CNY fx=1、外币换算）
   4) 站点授权隔离：opAE 仅 AE、viewer 无站点零行/拒绝、跨站详情 403
   5) 引用完整性与审计落库
 
@@ -146,7 +146,7 @@ def main():
             check(f"灌入{label}", r.returncode == 0, r.stderr[-400:] if r.returncode else "")
         q("UPDATE sys_config SET config_value='false' WHERE config_key='sys.account.captchaEnabled'", db)
 
-        # ---- 种子：SKU（M2）+ 供应商（M3）+ 报价（M3）----
+        # ---- 种子：SKU（M2）+ 供应商（M3）----
         seed = [
             "INSERT INTO md_sku(id,sku_code,name_en,status) VALUES(1,'SKU-P1','Part One','ACTIVE')",
             "INSERT INTO md_sku(id,sku_code,name_en,status) VALUES(2,'SKU-P2','Part Two','ACTIVE')",
@@ -154,12 +154,6 @@ def main():
             "INSERT INTO md_supplier(id,supplier_no,supplier_name,status) VALUES(1,'SUP-1','Supplier One','ACTIVE')",
             "INSERT INTO md_supplier(id,supplier_no,supplier_name,status) VALUES(2,'SUP-2','Supplier Two','ACTIVE')",
             "INSERT INTO md_supplier(id,supplier_no,supplier_name,status) VALUES(3,'SUP-OFF','Offline Supplier','INACTIVE')",
-            "INSERT INTO md_sku_supplier(id,sku_id,supplier_id,unit_price,currency,moq,lead_time_days,effective_from,effective_to) "
-            "VALUES(1,1,1,10.0000,'CNY',10,7,'2026-01-01','2026-06-01')",
-            "INSERT INTO md_sku_supplier(id,sku_id,supplier_id,unit_price,currency,moq,lead_time_days,effective_from,effective_to) "
-            "VALUES(2,1,1,12.0000,'CNY',10,7,'2026-06-01',NULL)",
-            "INSERT INTO md_sku_supplier(id,sku_id,supplier_id,unit_price,currency,moq,lead_time_days,effective_from,effective_to) "
-            "VALUES(3,2,1,5.0000,'CNY',0,3,'2026-01-01',NULL)",
         ]
         for sql in seed:
             r = q(sql, db)
@@ -285,27 +279,7 @@ def main():
         audit_cnt = q("SELECT COUNT(*) FROM noon_m3_audit_log WHERE entity_type='SUPPLIER' AND action='INSERT'", db, raw=True).stdout.strip()
         check("审计记录供应商新增", audit_cnt and int(audit_cnt) >= 1, f"audit={audit_cnt}")
 
-        # ========== 2. 报价历史价 / 有效价 ==========
-        code, resp = api(tok_admin, "GET", "/noon/purchasing/quotation/effective?skuId=1&supplierId=1&at=2026-03-01")
-        old_price = data_of(resp).get("unitPrice") if isinstance(data_of(resp), dict) else None
-        check("有效价-历史日期取旧价10", bcode(resp) == 200 and old_price is not None and float(old_price) == 10.0,
-              f"bcode={bcode(resp)} price={old_price}")
-        code, resp = api(tok_admin, "GET", "/noon/purchasing/quotation/effective?skuId=1&supplierId=1&at=2026-08-01")
-        new_price = data_of(resp).get("unitPrice") if isinstance(data_of(resp), dict) else None
-        check("有效价-改价后取新价12", bcode(resp) == 200 and new_price is not None and float(new_price) == 12.0,
-              f"bcode={bcode(resp)} price={new_price}")
-        code, resp = api(tok_admin, "POST", "/noon/purchasing/quotation/save",
-                         {"skuId": 1, "supplierId": 1, "unitPrice": 11, "currency": "CNY",
-                          "moq": 5, "leadTimeDays": 3, "effectiveFrom": "2026-01-01", "effectiveTo": None})
-        check("报价唯一键/区间重叠冲突被拒(400)", bcode(resp) == 400, f"bcode={bcode(resp)} {str(resp)[:120]}")
-        code, resp = api(tok_admin, "POST", "/noon/purchasing/quotation/save",
-                         {"skuId": 9999, "supplierId": 1, "unitPrice": 9, "currency": "CNY",
-                          "moq": 0, "leadTimeDays": 1, "effectiveFrom": "2026-01-01", "effectiveTo": None})
-        check("孤儿报价(不存在SKU)被拒(400)", bcode(resp) == 400, f"bcode={bcode(resp)}")
-        code, resp = api(tok_admin, "POST", "/noon/purchasing/quotation/save",
-                         {"skuId": 2, "supplierId": 3, "unitPrice": 9, "currency": "CNY",
-                          "moq": 0, "leadTimeDays": 1, "effectiveFrom": "2026-01-01", "effectiveTo": None})
-        check("报价引用停用供应商被拒(400)", bcode(resp) == 400, f"bcode={bcode(resp)}")
+        # 原 SKU 报价功能已清理；采购单价格改为手工输入。
 
         # ========== 3. 采购单建单与成本口径 ==========
         order_payload = {

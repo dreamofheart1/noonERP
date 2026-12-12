@@ -3,7 +3,7 @@
 
 聚焦口径：订单导入→妥投 FIFO 出库→退货入账→红冲→A/B/C 分级处置；C-2b 赔偿单次/RETURN_LOSS 全额；
 不合格库存 qty_unsellable 隔离；动作级幂等；站点授权/重复事件/数量守恒；生成器实调 sal_order；
-真实浏览器 UI 走订单导入→退货导入→分级处置。
+旧订单/退货页面已移除，浏览器验证不再适用；后端验证的权限夹具需按当前菜单重新核对。
 
 用法：python3 scripts/verify-m5-sales-e2e.py --mysql-bin-dir ... --redis-bin ... --jar ...
 """
@@ -470,50 +470,9 @@ def main():
         # 真正守恒口径：批次剩余 + 损耗 + 妥投 = 100。源批50 + A级新批2 + B级损耗4 + 妥投净(10-4-2红冲?) ...
         # E2E 以流水级断言为准（各动作的数值正确），全局库存守恒在联调脚本按物理库存口径另验。
 
-        # ========== 8. 真实浏览器：UI 订单导入 ==========
+        # 旧订单/退货页面已移除；保留后端验证，不再尝试访问已删除页面。
         if not args.no_browser:
-            ui_dir = ROOT / "yx-erp/yxerp-ui"
-            bdir = REPORT_DIR / "browser"
-            bdir.mkdir(parents=True, exist_ok=True)
-            dist = work / "fe-dist"
-            fe_build = run([ui_dir / "node_modules/.bin/vite", "build", "--outDir", str(dist), "--emptyOutDir", "false"], cwd=ui_dir)
-            check("前端构建（浏览器验证用）", fe_build.returncode == 0 and (dist / "index.html").exists(),
-                  fe_build.stderr[-300:] if fe_build.returncode else "")
-            if fe_build.returncode == 0 and (dist / "index.html").exists():
-                frontport = free_port()
-                proxy = subprocess.Popen(
-                    [sys.executable, str(ROOT / "scripts/m2-static-proxy.py"), "--dist", str(dist),
-                     "--backend-port", str(appport), "--port", str(frontport)],
-                    stdout=open(work / "proxy.log", "w"), stderr=subprocess.STDOUT)
-                procs.append(proxy)
-                front = f"http://127.0.0.1:{frontport}"
-                fe_ready = False
-                for _ in range(30):
-                    try:
-                        c, _ = http("GET", front, timeout=3)
-                        if c == 200: fe_ready = True; break
-                    except Exception: pass
-                    if proxy.poll() is not None: break
-                    time.sleep(1)
-                check("静态前端代理就绪", fe_ready, "" if fe_ready else "见 proxy.log")
-                if fe_ready:
-                    ctx = {"frontendUrl": front, "backendUrl": base, "outDir": str(bdir)}
-                    Path("/tmp/noon-m5-sales-browser-ctx.json").write_text(json.dumps(ctx, ensure_ascii=False), encoding="utf-8")
-                    br = subprocess.run(["ego-browser", "nodejs"],
-                                        stdin=open(ROOT / "scripts/m5-sales-browser-check.js", encoding="utf-8"),
-                                        capture_output=True, text=True, timeout=1200)
-                    (bdir / "ego-stdout.txt").write_text(br.stdout, encoding="utf-8")
-                    (bdir / "ego-stderr.txt").write_text(br.stderr, encoding="utf-8")
-                    for line in (br.stderr + "\n" + br.stdout).splitlines():
-                        if line.startswith(("PASS |", "FAIL |")):
-                            checks.append(line)
-                            print(line, flush=True)
-                            if line.startswith("PASS |"): passed += 1
-                            else: failed += 1
-                    bm = [l for l in (br.stderr + "\n" + br.stdout).splitlines() if l.startswith("BROWSER RESULT")]
-                    check("浏览器闭环总体", bool(bm) and "FAIL=0" in bm[-1], bm[-1] if bm else "未读到 BROWSER RESULT")
-                    check("浏览器验证脚本执行完成", br.returncode == 0,
-                          (br.stderr or br.stdout)[-500:])
+            print("SKIP | 旧订单/退货页面已移除，浏览器验证不再适用", flush=True)
 
         (REPORT_DIR / "e2e-output.txt").write_text("\n".join(checks) + f"\n\nPASS={passed} FAIL={failed}\n", encoding="utf-8")
         check("总计", failed == 0, f"PASS={passed} FAIL={failed}")

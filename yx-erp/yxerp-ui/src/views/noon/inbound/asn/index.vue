@@ -404,7 +404,7 @@ function handleDetail(row) {
 
 let openingFromFirstLeg=false
 async function openFromFirstLeg() {
-  if (route.path!=='/noon-inbound/asn' || !route.query.firstLegId || openingFromFirstLeg) return
+  if (route.path!=='/noon-logistics/asn' || !route.query.firstLegId || openingFromFirstLeg) return
   const id=Number(route.query.firstLegId), site=String(route.query.firstLegSite || '')
   if (!Number.isSafeInteger(id) || id<=0 || !['AE','SA'].includes(site)) { proxy.$modal.msgWarning('头程信息无效'); return }
   openingFromFirstLeg=true

@@ -26,6 +26,7 @@ import Layout from '@/layout'
 
 // 公共路由
 export const constantRoutes = [
+  { path: '/noon-inbound/asn', redirect: to => ({ path: '/noon-logistics/asn', query: to.query }), hidden: true },
   {
     path: '/redirect',
     component: Layout,

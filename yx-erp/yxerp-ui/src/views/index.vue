@@ -232,7 +232,7 @@ const flowSteps = [
   { name: '主数据 / 映射', desc: 'SKU · 供应商 · 站点映射', path: '/noon-masterdata/partner-sku' },
   { name: '采购', desc: '采购单管理', path: '/noon-purchasing/order' },
   { name: 'FIFO 批次', desc: '批次成本与台账', path: '/noon-inventory/batch' },
-  { name: 'ASN 入 FBN', desc: '入仓与收货', path: '/noon-inbound/asn' },
+  { name: 'ASN 入 FBN', desc: '入仓与收货', path: '/noon-logistics/asn' },
   { name: '销售明细', desc: 'Noon Sales 官方明细', path: '/noon-official/sales-list' },
   { name: 'SKU 利润 L1+L2', desc: '利润计算与重算', path: '', tag: '未实现' },
   { name: '补货建议', desc: '销量驱动补货', path: '', tag: '规划中' }

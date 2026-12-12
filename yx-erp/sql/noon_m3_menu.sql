@@ -38,7 +38,7 @@ SELECT 3113, '供应商启停', 3110, 3, '', NULL, '', '', 1, 0, 'F', '0', '0', 
 WHERE NOT EXISTS (SELECT 1 FROM sys_menu WHERE menu_id = 3113);
 
 -- SKU 报价菜单入口已移除（2026-12-11）：原 3120/3121/3122 菜单与按钮不再初始化。
--- 报价后台服务、md_sku_supplier 历史价数据与权限点保留，供历史采购价与采购成本核算使用。
+-- 报价后台及报价表已清理；采购单实际单价保留，商品历史采购价待独立实现。
 
 -- 采购单管理
 INSERT INTO sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query, route_name,

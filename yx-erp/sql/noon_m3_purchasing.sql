@@ -1,12 +1,12 @@
 -- M3 供应商与采购：增量迁移（执行者：WorkBuddy，2026-11-22）
--- 设计源：docs/noon-erp-schema-v0.5.sql 第 138–163 行（md_supplier/md_sku_supplier）、
+-- 设计源：docs/noon-erp-schema-v0.5.sql 第 138–163 行（md_supplier）、
 --         第 289–325 行（pur_order/pur_order_item）；契约 docs/verification/m3-purchasing/contract.md 第 1 节。
 -- 幂等：全部 CREATE TABLE IF NOT EXISTS，重复执行只跳过已存在表，不修改既有结构。
 -- 升级提示（v2.1）：若某库已执行过 v2 且 noon_m3_receipt_request 已存在，CREATE IF NOT EXISTS 不会补
 --   content_fingerprint 列；对这类旧库请先执行文件末尾「附录 A」的幂等 ALTER 再启用 v2.1 后端。
 --   全新库（隔离 IT/E2E 均为此类）按本文件建表即可，无需附录 A。
 -- 前置：库为 MySQL 8.0+ / utf8mb4；md_sku / md_store / md_site / md_warehouse（M2）已初始化。
--- 范围：仅 M3 的 4 张 schema 表 + 2 张 M3 审计/收货表 + 2 张 v2 整改表（收货幂等请求头、报价组合锁，契约 §9）；
+-- 范围：M3 供应商、采购单及收货/审计和收货幂等表；
 --       不含 M2 表、不含业务种子、不含菜单（noon_m3_menu.sql 另文）。
 
 -- -----------------------------------------------------------------------------
@@ -22,24 +22,7 @@ CREATE TABLE IF NOT EXISTS md_supplier (
   UNIQUE KEY uk_supplier_no (supplier_no)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='供应商';
 
--- -----------------------------------------------------------------------------
--- 2. SKU-供应商报价（schema v0.5 第 148–163 行逐字段；历史价按 effective_from 版本化）
--- -----------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS md_sku_supplier (
-  id              BIGINT AUTO_INCREMENT PRIMARY KEY,
-  sku_id          BIGINT       NOT NULL,
-  supplier_id     BIGINT       NOT NULL,
-  unit_price      DECIMAL(18,4) NOT NULL,
-  currency        CHAR(3)      NOT NULL DEFAULT 'CNY',
-  moq             INT          DEFAULT 0,
-  lead_time_days  INT          DEFAULT 0 COMMENT '生产/交货周期，补货模型用',
-  effective_from  DATE         NOT NULL,
-  effective_to    DATE,
-  created_at      DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-  UNIQUE KEY uk_sku_sup_eff (sku_id, supplier_id, effective_from),
-  KEY idx_sup (supplier_id),
-  CONSTRAINT chk_sku_sup_qty CHECK (moq >= 0 AND lead_time_days >= 0)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='SKU-供应商报价（历史价保留）';
+-- SKU 报价表已移除；采购单实际单价仍保留。
 
 -- -----------------------------------------------------------------------------
 -- 3. 采购单（schema v0.5 第 292–309 行逐字段）
@@ -132,14 +115,7 @@ CREATE TABLE IF NOT EXISTS noon_m3_receipt_request (
   CONSTRAINT chk_m3_req_status CHECK (status IN ('PENDING','DONE'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='M3 收货幂等请求头';
 
--- -----------------------------------------------------------------------------
--- 8. 报价组合锁（契约 v2 §9.2；按 sku+supplier 串行化，杜绝并发区间重叠）
--- -----------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS noon_m3_quotation_lock (
-  sku_id      BIGINT NOT NULL,
-  supplier_id BIGINT NOT NULL,
-  PRIMARY KEY (sku_id, supplier_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='M3 报价组合串行化锁表';
+-- 报价组合锁表已移除。
 
 -- -----------------------------------------------------------------------------
 -- 附录 A（可选，仅旧库升级用）：给已存在但缺列的 noon_m3_receipt_request 补 content_fingerprint。
