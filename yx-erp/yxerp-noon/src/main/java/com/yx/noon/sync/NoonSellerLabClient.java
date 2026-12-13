@@ -251,6 +251,33 @@ public class NoonSellerLabClient
         return send(request);
     }
 
+    JsonNode rtvPost(String url, String site, String body) {
+        return rtvRequest(url, site, body);
+    }
+
+    JsonNode rtvGet(String url, String site) {
+        return rtvRequest(url, site, null);
+    }
+
+    private JsonNode rtvRequest(String url, String site, String body) {
+        String partner = api.projectCode().replaceFirst("^PRJ", "");
+        if (!partner.matches("[0-9]+")) throw new IllegalStateException("Noon 项目标识无法识别");
+        var request = HttpRequest.newBuilder(URI.create(url))
+                .header("User-Agent", "NoonErpSync/1.0")
+                .header("Accept", "application/json")
+                .header("Content-Type", "application/json")
+                .header("Cookie", api.sessionCookie())
+                .header("X-Project", api.projectCode())
+                .header("Id-Partner", partner)
+                .header("Country-Code", site.toLowerCase(Locale.ROOT))
+                .header("X-Locale", "en-" + site.toLowerCase(Locale.ROOT))
+                .header("X-Platform", "web")
+                .timeout(Duration.ofSeconds(25));
+        if (body == null) request.GET();
+        else request.POST(HttpRequest.BodyPublishers.ofString(body));
+        return send(request.build());
+    }
+
     /** 统一执行：同一 throttle、状态校验与 JSON 解析。空响应体视为无效响应而非空结果。 */
     private JsonNode send(HttpRequest request)
     {
