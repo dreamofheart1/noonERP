@@ -97,9 +97,12 @@
 </template>
 
 <script setup name="NoonRtvReturns">
+import useSiteStore from '@/store/modules/site'
 import request from '@/utils/request'
 const { proxy } = getCurrentInstance()
-const site = ref('AE'), syncSite = ref('AE'), rows = ref([]), loading = ref(false), syncing = ref(false), keyword = ref(''), shipmentStatus = ref('')
+const siteStore = useSiteStore()
+const initialSite = ['AE', 'SA'].includes(siteStore.siteCode) ? siteStore.siteCode : 'AE'
+const site = ref(initialSite), syncSite = ref(initialSite), rows = ref([]), loading = ref(false), syncing = ref(false), keyword = ref(''), shipmentStatus = ref('')
 function statusLabel(status) {
   return { created: '已创建', shipment_delivered: '已送达' }[status] || status || '—'
 }
@@ -123,7 +126,7 @@ function onSiteChange() {
 const confirmOpen = ref(false), confirming = ref(false), confirmLines = ref([]), occurredAt = ref(null)
 let confirmRow
 function openConfirm(row) {
-  confirmRow = row
+  confirmRow = { ...row, site_code: site.value }
   const match = String(row.occurred_at || row.shipped_at || '').match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})(?::(\d{2}))?/)
   occurredAt.value = match ? `${match[1]}T${match[2]}:${match[3] || '00'}` : null
   const totals = new Map()
@@ -143,7 +146,7 @@ async function saveConfirm() {
   confirming.value = true
   try {
     await request({ url: '/noon/sellerlab/rtv/confirm', method: 'post', data: {
-      siteCode: site.value, shipmentNr: confirmRow.shipment_nr, occurredAt: occurredAt.value,
+      siteCode: confirmRow.site_code, shipmentNr: confirmRow.shipment_nr, occurredAt: occurredAt.value,
       lines: confirmLines.value.map(({partnerSku, quantity}) => ({partnerSku, quantity}))
     } })
     confirmOpen.value = false
@@ -175,6 +178,14 @@ async function sync() {
     syncing.value = false
   }
 }
+watch(() => siteStore.siteCode, value => {
+  if (!['AE', 'SA'].includes(value)) return
+  syncSite.value = value
+  if (site.value !== value) {
+    site.value = value
+    onSiteChange()
+  }
+})
 load()
 </script>
 

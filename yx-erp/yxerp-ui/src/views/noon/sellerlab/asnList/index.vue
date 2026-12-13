@@ -132,17 +132,20 @@
 </template>
 
 <script setup name="NoonAsnList">
+import useSiteStore from '@/store/modules/site'
 import { getAsnInventoryConfirmation, confirmAsnInventory, listPlatformAsn, listPlatformAsnStatuses, syncPlatformAsn, getPlatformAsnDetail, fetchPlatformAsnDetail, getPlatformAsnReceiptCandidates, approvePlatformAsnReceipt, listPlatformAsnSiteCandidates, previewPlatformAsnBinding, bindPlatformAsn } from '@/api/noon/sellerlab'
 import { listFirstLeg } from '@/api/noon/logistics/firstLeg'
 import { listWarehouse } from '@/api/noon/masterdata/warehouse'
 import { useRoute } from 'vue-router'
 const route=useRoute()
 const { proxy } = getCurrentInstance()
+const siteStore = useSiteStore()
+const initialSite = ['AE', 'SA'].includes(siteStore.siteCode) ? siteStore.siteCode : 'AE'
 const rows = ref([])
 const total = ref(0)
 const loading = ref(true)
 const syncing = ref(false)
-const syncSite = ref('AE')
+const syncSite = ref(initialSite)
 const selectedRows=ref([]), batchFetching=ref(false), batchMessage=ref('')
 const batchConfirming = ref(false)
 async function confirmSelected() {
@@ -199,7 +202,7 @@ async function fetchSelected() {
  } finally {batchFetching.value=false}
 }
 const maxPages = ref(20)
-const queryParams = ref({ pageNum: 1, limit: 50, siteCode: 'AE', status: '', sku: '' })
+const queryParams = ref({ pageNum: 1, limit: 50, siteCode: initialSite, status: '', sku: '' })
 const statuses=ref([])
 const statusNames={ASN_STATUS_CANCELED:'已取消', ASN_STATUS_CANCELLED:'已取消', ASN_STATUS_EXPIRED:'已过期', ASN_STATUS_INBOUNDED:'已入仓'}
 function statusLabel(status) { return !status ? '未知状态' : (statusNames[status] || `未知状态（${status}）`) }
@@ -277,15 +280,18 @@ const detailRows=computed(() => {
   return [...groups.values()]
 })
 
+let listVersion = 0
 function getList() {
+  const current = ++listVersion
   loading.value = true
   const { pageNum, ...rest } = queryParams.value
   listPlatformAsn({ ...rest, offset: (pageNum - 1) * queryParams.value.limit }).then(res => {
+    if (current !== listVersion) return
     const p = res.data || {}
     rows.value = p.rows || []
     total.value = Number(p.total || 0)
     loading.value = false
-  }).catch(() => { loading.value = false })
+  }).catch(() => { if (current === listVersion) loading.value = false })
 }
 function handleQuery() { queryParams.value.pageNum = 1; getList() }
 function handleSync() {
@@ -380,6 +386,15 @@ async function submitBinding() {
     const res=await getPlatformAsnDetail({siteCode:selected.value.siteCode,platformAsnNr:selected.value.platformAsnNr}); detail.value=res.data; getList()
   } finally { bindingBusy.value=false }
 }
+watch(() => siteStore.siteCode, (site) => {
+  if (!['AE', 'SA'].includes(site)) return
+  syncSite.value = site
+  if (queryParams.value.siteCode !== site) {
+    queryParams.value.siteCode = site
+    queryParams.value.pageNum = 1
+    onSiteChange()
+  }
+})
 watch(() => [route.query.siteCode, route.query.asnNr], ([siteCode, asnNr]) => {
   if (asnNr && ['AE','SA'].includes(siteCode)) {
     queryParams.value.siteCode=siteCode

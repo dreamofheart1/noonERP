@@ -24,4 +24,11 @@ class InventoryBookAsnSourceTest {
   assertEquals(2, zero.events().size());
   assertTrue(zero.issues().isEmpty());
  }
+ @Test void saReceiptsOnlyUseConfirmedAmounts() {
+  var db=mock(JdbcTemplate.class); var guard=mock(SiteAuthGuard.class);
+  String doc="{\"declaredSinglePage\":true,\"received\":[{\"partner_sku\":\"P\",\"sku\":\"N\",\"id_partner_asn_received_line\":7,\"qty_received\":3,\"created_at\":\"2026-01-01T00:00:00Z\"}]}";
+  when(db.queryForList(anyString(),eq("SA"))).thenReturn(List.of(Map.of("platform_asn_nr","SA-A","items_json",doc,"confirmed_rows","[{\"partnerSku\":\"P\",\"sku\":\"N\",\"confirmed\":2}]"), Map.of("platform_asn_nr","SA-B")));
+  var result=new InventoryBookAsnSource(db,guard).load("SA",true);
+  assertEquals(1,result.events().size()); assertEquals(2,result.events().get(0).change()); assertEquals(1,result.issues().size()); verify(guard).requireSite("SA");
+ }
 }

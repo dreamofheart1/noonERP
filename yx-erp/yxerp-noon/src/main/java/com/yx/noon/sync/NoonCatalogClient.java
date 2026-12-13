@@ -90,8 +90,18 @@ public class NoonCatalogClient
         Boolean liveStatus = live.isBoolean() ? live.booleanValue() : null;
         JsonNode issues = item.path("offer_issues");
         return new NoonOfferInfo(partner, text(item, "catalog_sku"), barcode, text(content, "title"), text(content, "brand"),
-                text(item, "offer_code"), item.path("seller_status").asBoolean(false), liveStatus,
-                issues.isArray() ? issues.toString() : null, null, text(item, "currency"), image);
+                text(item, "offer_code"), item.path("seller_status").isBoolean() ? item.path("seller_status").booleanValue() : null, liveStatus,
+                issues.isArray() ? issues.toString() : null, price(item.path("price")), text(item, "currency"), image);
+    }
+
+    private static String price(JsonNode value)
+    {
+        if (value.isNull() || value.isMissingNode()) return null;
+        if (!value.isNumber() && !value.isTextual()) throw new IllegalStateException("Noon 价格格式异常");
+        String raw = value.asText().trim();
+        if (raw.isEmpty()) return null;
+        try { return new java.math.BigDecimal(raw).toPlainString(); }
+        catch (NumberFormatException e) { throw new IllegalStateException("Noon 价格格式异常", e); }
     }
 
     private static String text(JsonNode node, String key)

@@ -47,6 +47,10 @@ class NoonSkuSyncTest
                 + "offer_code varchar(128), barcode varchar(128), noon_sku varchar(128), image_url varchar(512), live_status boolean, "
                 + "offer_issues varchar(4000), status varchar(16) not null default 'ACTIVE', synced_at timestamp(3), "
                 + "constraint uk_partner_sku unique(partner_sku, site_code, business_model))");
+        jdbc.execute("create table noon_site_offer (id bigint auto_increment primary key, site_code varchar(16) not null, "
+                + "partner_sku varchar(128) not null, business_model varchar(24) not null, sku_id bigint not null, "
+                + "offer_code varchar(128), price decimal(18,4), currency varchar(16), seller_status boolean, live_status boolean, synced_at timestamp(3), "
+                + "unique(site_code,partner_sku,business_model))");
         jdbc.execute("create table noon_m2_audit_log (id bigint auto_increment primary key, "
                 + "entity_type varchar(32) not null, entity_id bigint not null, action varchar(16) not null, "
                 + "operator_id bigint, operator_name varchar(64), before_json varchar(4000), after_json varchar(4000), "
@@ -126,6 +130,32 @@ class NoonSkuSyncTest
         assertEquals("https://img.noon.test/2.jpg", jdbc.queryForObject("select image_url from md_partner_sku where id=?", String.class, 1));
 
         assertEquals(5, jdbc.queryForObject("select count(*) from noon_m2_audit_log", Integer.class));
+    }
+
+    @Test
+    void sharedSkuKeepsSeparateSitePricesAndUnknownStatus()
+    {
+        writer.persist("AE", List.of(new NoonOfferInfo("S1", "N1", null, "商品", "品牌", "same", true, true, "[]", "19.99", "AED", "https://img.example/a")));
+        writer.persist("SA", List.of(new NoonOfferInfo("S1", "N1", null, "商品", "品牌", "same", null, false, "[]", "25.99", "SAR", null)));
+        assertEquals(1, jdbc.queryForObject("select count(*) from md_sku", Integer.class));
+        assertEquals(2, jdbc.queryForObject("select count(*) from noon_site_offer", Integer.class));
+        assertEquals(2, jdbc.queryForObject("select count(*) from md_partner_sku", Integer.class));
+        assertEquals("SAR", jdbc.queryForObject("select currency from noon_site_offer where site_code='SA'", String.class));
+        assertEquals(new java.math.BigDecimal("25.9900"), jdbc.queryForObject("select price from noon_site_offer where site_code='SA'", java.math.BigDecimal.class));
+        assertNull(jdbc.queryForObject("select seller_status from noon_site_offer where site_code='SA'", Boolean.class));
+        assertEquals("https://img.example/a", jdbc.queryForObject("select image_url from md_sku where sku_code='S1'", String.class));
+        writer.persist("SA", List.of(new NoonOfferInfo("S1", "N1", null, "商品", "品牌", "same", false, false, "[]", null, "SAR", null)));
+        assertEquals(2, jdbc.queryForObject("select count(*) from noon_site_offer", Integer.class));
+        assertNull(jdbc.queryForObject("select price from noon_site_offer where site_code='SA'", java.math.BigDecimal.class));
+    }
+
+    @Test
+    void rejectsConflictingPlatformSkuAcrossSites()
+    {
+        writer.persist("AE", List.of(new NoonOfferInfo("S1", "N1", null, null, null, null, true, true, "[]", "10", "AED", null)));
+        assertThrows(IllegalStateException.class, () -> writer.persist("SA", List.of(new NoonOfferInfo("S1", "N2", null, null, null, null, true, true, "[]", "20", "SAR", null))));
+        assertEquals(1, jdbc.queryForObject("select count(*) from noon_site_offer", Integer.class));
+        assertEquals(1, jdbc.queryForObject("select count(*) from md_partner_sku", Integer.class));
     }
 
     @Test

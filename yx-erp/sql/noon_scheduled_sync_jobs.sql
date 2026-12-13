@@ -1,5 +1,5 @@
 -- 北京时间每日执行；仅新增缺失任务，不覆盖已有任务设置。0=启用，1=禁止并发。
--- 商品只支持 AE，SA 目录同步尚未接入；ASN 在列表同步后处理已绑定且未入账的已到货单。
+-- 商品默认仅配置 AE 定时任务，SA 可手动同步；ASN 在列表同步后处理已绑定且未入账的已到货单。
 INSERT INTO sys_job(job_name,job_group,invoke_target,cron_expression,misfire_policy,concurrent,status,create_by,create_time,remark)
 SELECT 'Noon AE商品同步','DEFAULT','noonSkuSyncTask.syncAe()','0 0 3 * * ?','3','1','0','system',NOW(),'每日同步 AE 商品目录'
 WHERE NOT EXISTS (SELECT 1 FROM sys_job WHERE invoke_target='noonSkuSyncTask.syncAe()');

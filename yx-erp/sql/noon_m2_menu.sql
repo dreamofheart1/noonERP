@@ -48,6 +48,13 @@ SELECT 3014, 'Partner SKU 映射', 3000, 5, 'partner-sku', 'noon/masterdata/part
        'noon:masterdata:partnerSku:list', 'link', 'admin', NOW(), '', NULL, 'md_partner_sku 管理'
 WHERE NOT EXISTS (SELECT 1 FROM sys_menu WHERE menu_id = 3014);
 
+INSERT INTO sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query, route_name,
+                      is_frame, is_cache, menu_type, visible, status, perms, icon,
+                      create_by, create_time, update_by, update_time, remark)
+SELECT 3050, '商品 Offer', 3000, 6, 'site-offer', 'noon/masterdata/siteOffer/index', '', 'NoonSiteOffer', 1, 0, 'C', '0', '0',
+       'noon:masterdata:partnerSku:list', 'list', 'admin', NOW(), '', NULL, '商品站点 Offer'
+WHERE NOT EXISTS (SELECT 1 FROM sys_menu WHERE menu_id = 3050 OR component = 'noon/masterdata/siteOffer/index');
+
 -- 按钮权限：每个菜单 3 个操作（save / status / list 已含在菜单 perms）
 INSERT INTO sys_menu (menu_id, menu_name, parent_id, order_num, path, component, query, route_name,
                       is_frame, is_cache, menu_type, visible, status, perms, icon,
@@ -112,5 +119,5 @@ WHERE NOT EXISTS (SELECT 1 FROM sys_menu WHERE menu_id = 3029);
 
 -- 超管（role_id=1）自动拥有全部菜单；普通用户由管理员在角色管理中单独授予。
 INSERT INTO sys_role_menu (role_id, menu_id)
-SELECT 1, menu_id FROM sys_menu WHERE menu_id BETWEEN 3000 AND 3029
+SELECT 1, menu_id FROM sys_menu WHERE (menu_id BETWEEN 3000 AND 3029 OR (menu_id=3050 AND component='noon/masterdata/siteOffer/index'))
 AND NOT EXISTS (SELECT 1 FROM sys_role_menu WHERE role_id = 1 AND sys_role_menu.menu_id = sys_menu.menu_id);

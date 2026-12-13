@@ -28,15 +28,13 @@ public class NoonSkuSyncController
         this.guard = guard;
     }
 
-    /** 仅 AE；权限复用 SKU 维护权限（SKU 新增本身仅超管）。 */
+    /** AE 和 SA；权限复用 SKU 维护权限。 */
     @PreAuthorize("@ss.hasPermi('noon:masterdata:sku:save')")
     @PostMapping("/sku")
     public AjaxResult syncSku(@RequestParam(required = false, defaultValue = "AE") String siteCode)
     {
-        guard.requireSite("AE");
-        if (siteCode != null && !siteCode.isBlank() && !"AE".equalsIgnoreCase(siteCode.trim()))
-            throw new IllegalArgumentException("当前只开放 AE 站点同步");
-        NoonSkuSyncResult result = service.sync("AE");
+        String site = guard.requireSite(siteCode);
+        NoonSkuSyncResult result = service.sync(site);
         return AjaxResult.success(result);
     }
 
@@ -44,7 +42,7 @@ public class NoonSkuSyncController
     @GetMapping("/sku/progress")
     public AjaxResult progress()
     {
-        guard.requireSite("AE");
+        if (guard.allowedSiteCodes().isEmpty()) throw new AccessDeniedException("无站点权限");
         return AjaxResult.success(service.progress());
     }
 

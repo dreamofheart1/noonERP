@@ -6,8 +6,8 @@ import java.util.Locale;
 import org.springframework.stereotype.Service;
 
 /**
- * Noon → 本地 SKU/Partner SKU 同步编排。仅 AE 站点；先读取平台真实清单与 Offer，
- * 再在一个事务内落库。单个商品失败不会中断整批，失败数单独返回供定时任务日志核查。
+ * Noon → 本地 SKU/Partner SKU 同步编排。支持 AE 和 SA；先读取平台清单与 Offer，
+ * 再在事务内写入共用商品、站点映射和 Offer。
  */
 @Service
 public class NoonSkuSyncService
@@ -31,8 +31,8 @@ public class NoonSkuSyncService
     public NoonSkuSyncResult sync(String siteCode)
     {
         String site = siteCode == null || siteCode.isBlank() ? "AE" : siteCode.trim().toUpperCase(Locale.ROOT);
-        if (!"AE".equals(site))
-            throw new IllegalArgumentException("Noon SKU 同步当前仅支持 AE 站点，收到: " + siteCode);
+        if (!java.util.Set.of("AE", "SA").contains(site))
+            throw new IllegalArgumentException("商品同步仅支持 AE 和 SA 站点");
 
         begin();
         try

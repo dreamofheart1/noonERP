@@ -44,9 +44,12 @@
   </div>
 </template>
 <script setup name="NoonFbnCompare">
+import useSiteStore from '@/store/modules/site'
 import { listFbnRuns, listFbnRunItems, listFbnSystemOnly, syncFbnInventory } from '@/api/noon/sellerlab'
 const { proxy } = getCurrentInstance()
-const site=ref('AE'), syncSite=ref('AE'), runs=ref([]), items=ref([]), selected=ref(null), loading=ref(false), syncing=ref(false)
+const siteStore = useSiteStore()
+const initialSite = ['AE', 'SA'].includes(siteStore.siteCode) ? siteStore.siteCode : 'AE'
+const site=ref(initialSite), syncSite=ref(initialSite), runs=ref([]), items=ref([]), selected=ref(null), loading=ref(false), syncing=ref(false)
 const systemOnly=ref([]), systemOnlyTruncated=ref(false)
 const page=ref(1), limit=ref(20), total=ref(0), detailPage=ref(1), detailLimit=ref(20), detailTotal=ref(0)
 let version=0
@@ -55,6 +58,11 @@ async function loadItems(){const current=++version;const runId=selected.value?.i
 function openRun(row){selected.value=row;detailPage.value=1;items.value=[];systemOnly.value=[];loadItems();const runId=row.id;const currentSite=site.value;listFbnSystemOnly(currentSite,runId).then(res=>{if(selected.value?.id!==runId || site.value!==currentSite)return;const rows=res.data||[];systemOnlyTruncated.value=rows.length>200;systemOnly.value=rows.slice(0,200)}).catch(()=>{if(selected.value?.id===runId)systemOnly.value=[]})}
 function back(){selected.value=null;items.value=[];loadRuns()}
 function sync(){proxy.$modal.confirm('从 Noon 拉取当前库存快照？同一天列表显示最新一次。').then(async()=>{const currentSite=syncSite.value;syncing.value=true;try{const res=await syncFbnInventory(currentSite);proxy.$modal.msgSuccess(`拉取完成，${res.data?.platformRows||0} 条`);if(site.value===currentSite && !selected.value)await loadRuns()}finally{syncing.value=false}}).catch(()=>{})}
+watch(() => siteStore.siteCode, value => {
+  if (!['AE', 'SA'].includes(value)) return
+  syncSite.value = value
+  site.value = value
+})
 watch(site,()=>{selected.value=null;page.value=1;runs.value=[];loadRuns()})
 loadRuns()
 </script>

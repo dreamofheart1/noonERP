@@ -55,8 +55,11 @@
 </template>
 
 <script setup name="NoonSalesList">
+import useSiteStore from '@/store/modules/site'
 import { listSalesStatuses, listSalesItems, startSalesSync, salesSyncProgress } from '@/api/noon/sellerlab'
 const { proxy } = getCurrentInstance()
+const siteStore = useSiteStore()
+const initialSite = ['AE', 'SA'].includes(siteStore.siteCode) ? siteStore.siteCode : 'AE'
 const rows = ref([])
 const total = ref(0)
 const loading = ref(true)
@@ -66,9 +69,9 @@ const syncFailed = ref(false)
 let pollTimer = null
 let pollVersion = 0
 const dateRange = ref([])
-const syncSite = ref('AE'), syncDateRange = ref([])
+const syncSite = ref(initialSite), syncDateRange = ref([])
 const maxPages = ref(5)
-const queryParams = ref({ pageNum: 1, limit: 50, siteCode: 'AE', partnerSku: '', status: '' })
+const queryParams = ref({ pageNum: 1, limit: 50, siteCode: initialSite, partnerSku: '', status: '' })
 
 const salesStatuses = ref([])
 async function loadSalesStatuses() {
@@ -83,7 +86,9 @@ function onSiteChange() {
 }
 loadSalesStatuses()
 
+let listVersion = 0
 function getList() {
+  const current = ++listVersion
   loading.value = true
   const { pageNum, ...rest } = queryParams.value
   const params = { ...rest, offset: (pageNum - 1) * queryParams.value.limit }
@@ -92,11 +97,12 @@ function getList() {
     params.toDate = dateRange.value[1]
   }
   listSalesItems(params).then(res => {
+    if (current !== listVersion) return
     const p = res.data || {}
     rows.value = p.rows || []
     total.value = Number(p.total || 0)
     loading.value = false
-  }).catch(() => { loading.value = false })
+  }).catch(() => { if (current === listVersion) loading.value = false })
 }
 function handleQuery() { queryParams.value.pageNum = 1; getList() }
 function schedulePoll(site, version) { clearTimeout(pollTimer); pollTimer=setTimeout(() => pollProgress(site,version), 2000) }
@@ -127,6 +133,16 @@ function handleSync() {
   }).catch(()=>{})
 }
 watch(syncSite, () => { clearTimeout(pollTimer); ++pollVersion;syncing.value=false;syncMessage.value='';pollProgress(syncSite.value,pollVersion) })
+watch(() => siteStore.siteCode, (site) => {
+  if (!['AE', 'SA'].includes(site)) return
+  syncSite.value = site
+  if (queryParams.value.siteCode !== site) {
+    queryParams.value.siteCode = site
+    queryParams.value.pageNum = 1
+    onSiteChange()
+    getList()
+  }
+})
 onUnmounted(() => { ++pollVersion; clearTimeout(pollTimer) })
 pollProgress(syncSite.value,pollVersion)
 

@@ -7,7 +7,7 @@ import { listSite } from '@/api/noon/masterdata/site'
 export const useSiteStore = defineStore('site', {
   state: () => ({
     // ALL = 全部授权站点
-    siteCode: 'ALL',
+    siteCode: 'AE',
     siteOptions: []
   }),
   actions: {
@@ -22,9 +22,9 @@ export const useSiteStore = defineStore('site', {
             return code ? { value: String(code), label: String(code) } : null
           })
           .filter((item, index, arr) => item && arr.findIndex(x => x.value === item.value) === index)
-        // 当前选中站点已不在授权列表时回退 ALL，避免保留越界上下文
+        // 默认 AE；无权访问时选择第一个已授权站点，避免保留越界上下文
         if (this.siteCode !== 'ALL' && !this.siteOptions.some(item => item.value === this.siteCode)) {
-          this.siteCode = 'ALL'
+          this.siteCode = this.siteOptions[0]?.value || 'ALL'
         }
       } catch (e) {
         // 接口失败/无权限：保持空选项，仅显示 ALL，不阻塞页面

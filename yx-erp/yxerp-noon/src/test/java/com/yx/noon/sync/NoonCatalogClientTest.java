@@ -17,6 +17,14 @@ class NoonCatalogClientTest
         var unknown = NoonCatalogClient.parse(json.readTree("{\"partner_sku\":\"A\",\"content\":{\"image\":\"v1/../../other.jpg\"}}"));
         assertNull(unknown.imageUrl());
     }
+    @Test void preservesSitePriceAndUnknownStatus() throws Exception
+    {
+        var row = NoonCatalogClient.parse(json.readTree("{\"partner_sku\":\"A\",\"price\":25.99,\"currency\":\"SAR\",\"seller_status\":null,\"live_status\":false}"));
+        assertEquals("25.99", row.priceAmount());
+        assertEquals("SAR", row.currency());
+        assertNull(row.isActive());
+        assertEquals(Boolean.FALSE, row.liveStatus());
+    }
     @Test void readsEveryPageAndMapsItems() throws Exception
     {
         NoonApiClient api = mock(NoonApiClient.class);

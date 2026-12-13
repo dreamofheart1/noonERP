@@ -20,4 +20,15 @@ class AsnInventoryConfirmationEditTest {
   svc.confirm(req);assertEquals(4,svc.detail("AE","A").lines().get(0).confirmed());assertEquals(27,svc.detail("AE","A").lines().get(1).confirmed());
   assertThrows(IllegalArgumentException.class,()->svc.confirm(req));assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM noon_asn_inventory_confirmation",Integer.class));
  }
+ @Test void saConfirmationUsesSaRecordAndAllowsEdits() throws Exception {
+  var ds=new JdbcDataSource();ds.setURL("jdbc:h2:mem:asnsa;MODE=MySQL;DB_CLOSE_DELAY=-1");var db=new JdbcTemplate(ds);
+  db.execute("CREATE TABLE noon_asn_platform(id BIGINT,site_code VARCHAR,platform_asn_nr VARCHAR,status VARCHAR,expected_qty INT,qty_received INT,items_json VARCHAR)");
+  db.execute("CREATE TABLE noon_asn_inventory_confirmation(platform_asn_id BIGINT PRIMARY KEY,confirmed_rows VARCHAR,confirmed_by BIGINT,confirmed_at TIMESTAMP,receipt_snapshot VARCHAR)");
+  String doc="{\"declaredSinglePage\":true,\"declared\":[{\"partner_sku\":\"S\",\"sku\":\"N\",\"qty\":3}],\"received\":[{\"partner_sku\":\"S\",\"sku\":\"N\",\"qty_received\":3,\"id_partner_asn_received_line\":1,\"reject_reason_code\":null,\"reject_reasons\":[]}]}";
+  db.update("INSERT INTO noon_asn_platform VALUES(1,'SA','A','ASN_STATUS_INBOUNDED',3,3,?),(2,'AE','A','ASN_STATUS_INBOUNDED',3,3,?)",doc,doc);
+  var guard=mock(SiteAuthGuard.class);when(guard.requireCurrentUserId()).thenReturn(1L);var service=new AsnInventoryConfirmation(db,guard);var detail=service.detail("SA","A");
+  service.confirm(new AsnInventoryConfirmation.Request("SA","A",detail.evidence(),List.of(new AsnInventoryConfirmation.Line("S","N",3,3,2)),false));
+  assertTrue(service.detail("SA","A").confirmed()); assertFalse(service.detail("AE","A").confirmed());
+  assertEquals(2,service.detail("SA","A").lines().get(0).confirmed()); verify(guard,atLeastOnce()).requireSite("SA");
+ }
 }
