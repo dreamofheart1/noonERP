@@ -29,6 +29,7 @@
     <el-form :inline="true" @submit.prevent="search">
       <el-form-item label="商品"><el-input v-model="query.keyword" placeholder="SKU 或商品名称" clearable @keyup.enter="search" /></el-form-item>
       <el-form-item><el-button type="primary" icon="Search" @click="search">搜索</el-button><el-button icon="Refresh" @click="reset">重置</el-button></el-form-item>
+      <el-form-item v-if="isNoonReceived"><el-button :type="onlyDifferences ? 'primary' : 'default'" :disabled="!selectedRunId || snapshotLoadingValues || !snapshotReady" @click="toggleDifferences">{{ onlyDifferences ? '显示全部' : '只看差异' }}</el-button></el-form-item>
     </el-form>
     <el-table v-loading="loading" :data="rows" border>
       <el-table-column label="图片" width="95" align="center"><template #default="{ row }"><el-image v-if="row.imageUrl" :src="row.imageUrl" :preview-src-list="[row.imageUrl]" preview-teleported fit="contain" style="width:60px;height:60px"><template #error>暂无图片</template></el-image><span v-else>暂无图片</span></template></el-table-column>
@@ -39,7 +40,7 @@
       <el-table-column v-if="!isNoonReceived" label="预留" prop="qtyReserved" width="110" align="center" />
       <el-table-column label="不可售" prop="qtyUnsellable" width="110" align="center" />
       <el-table-column v-if="isNoonReceived" label="所选快照合计" width="130" align="center">
-        <template #default="{ row }">{{ snapshotQuantities.get(row.skuCode) ?? '—' }}</template>
+        <template #default="{ row }">{{ snapshotQuantities.get(row.skuCode) ?? (snapshotReady ? 0 : '—') }}</template>
       </el-table-column>
     </el-table>
     <pagination v-show="total > 0" :total="total" v-model:page="query.pageNum" v-model:limit="query.limit" @update:limit="query.pageNum = 1" @pagination="loadStock" />
@@ -91,6 +92,8 @@ const warehouse = ref(null)
 const book = ref(null)
 const availableRuns = ref([]), selectedRunId = ref(null)
 const snapshotQuantities = ref(new Map())
+const onlyDifferences = ref(false), snapshotLoadingValues = ref(false), snapshotReady = ref(false)
+const allStockRows = ref([])
 let latestSnapshotVersion = 0
 async function loadLatestSnapshot(siteCode) {
   const version = ++latestSnapshotVersion
@@ -118,7 +121,10 @@ async function loadSelectedSnapshot() {
   const siteCode = warehouse.value.siteCode
   const runId = selectedRunId.value
   snapshotQuantities.value = new Map()
+  snapshotReady.value = false
   if (!runId) return
+  snapshotLoadingValues.value = true
+  try {
   const quantities = new Map()
   let offset = 0
   let total = 0
@@ -136,6 +142,11 @@ async function loadSelectedSnapshot() {
     if (!batch.length) break
   } while (offset < total)
   snapshotQuantities.value = quantities
+  snapshotReady.value = true
+  if (onlyDifferences.value) { query.pageNum = 1; loadStock() }
+  } finally {
+    if (version === latestSnapshotVersion) snapshotLoadingValues.value = false
+  }
 }
 const isNoonReceived = computed(() => !!book.value || Boolean(warehouse.value?.warehouseName?.includes('Noon实收')))
 const rows = ref([])
@@ -196,11 +207,33 @@ async function loadStock() {
   const current = ++version
   loading.value = true
   try {
-    const res = await listWarehouseStock(route.params.id, { keyword: query.keyword, offset: (query.pageNum - 1) * query.limit, limit: query.limit })
-    if (current !== version) return
-    rows.value = res.data?.rows || []
-    total.value = Number(res.data?.total || 0)
+    if (!onlyDifferences.value) {
+      const res = await listWarehouseStock(route.params.id, { keyword: query.keyword, offset: (query.pageNum - 1) * query.limit, limit: query.limit })
+      if (current !== version) return
+      rows.value = res.data?.rows || []
+      total.value = Number(res.data?.total || 0)
+      return
+    }
+    const all = []
+    let count = 0
+    do {
+      const res = await listWarehouseStock(route.params.id, { keyword: query.keyword, offset: all.length, limit: 200 })
+      if (current !== version) return
+      const batch = res.data?.rows || []
+      all.push(...batch)
+      count = Number(res.data?.total || 0)
+      if (!batch.length) break
+    } while (all.length < count)
+    allStockRows.value = all.filter(row =>
+      Number(row.qtyAvailable) !== (snapshotQuantities.value.get(row.skuCode) ?? 0))
+    total.value = allStockRows.value.length
+    rows.value = allStockRows.value.slice((query.pageNum - 1) * query.limit, query.pageNum * query.limit)
   } finally { if (current === version) loading.value = false }
+}
+function toggleDifferences() {
+  onlyDifferences.value = !onlyDifferences.value
+  query.pageNum = 1
+  loadStock()
 }
 function search() { query.pageNum = 1; loadStock() }
 function reset() { query.keyword = ''; search() }
@@ -209,6 +242,9 @@ watch(() => route.params.id, async id => {
   ++version
   warehouse.value = null
   ++latestSnapshotVersion
+  onlyDifferences.value = false
+  snapshotLoadingValues.value = false
+  snapshotReady.value = false
   availableRuns.value = []
   selectedRunId.value = null
   snapshotQuantities.value = new Map()

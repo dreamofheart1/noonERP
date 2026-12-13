@@ -82,7 +82,9 @@ public class NoonCatalogClient
         JsonNode content = item.path("content"), barcodes = item.path("partner_barcodes");
         String barcode = barcodes.isArray() && !barcodes.isEmpty() ? barcodes.get(0).asText(null) : null;
         String image = text(content, "image");
-        if (image != null && image.startsWith("pzsku/")) image = "https://f.nooncdn.com/p/" + image;
+        if (image != null && (image.startsWith("pzsku/")
+                || image.matches("v[0-9]+/[A-Za-z0-9_-]+\\.(?i:jpg|jpeg|png|webp)")))
+            image = "https://f.nooncdn.com/p/" + image;
         else if (image != null && !image.startsWith("https://")) image = null;
         JsonNode live = item.path("live_status");
         Boolean liveStatus = live.isBoolean() ? live.booleanValue() : null;

@@ -35,11 +35,36 @@ public class NoonRtvService {
 
     public List<Map<String,Object>> list(String siteCode) {
         String site = guard.requireSite(NoonSellerLabClient.requireSite(siteCode));
-        return jdbc.queryForList("""
-                SELECT request_nr,shipment_nr,request_status,request_type,disposition,
-                       shipment_status,shipped_at,lines_json,synced_at
-                FROM noon_rtv_shipment WHERE site_code=? ORDER BY shipped_at DESC,id DESC
+        var images = new HashMap<String, String>();
+        for (var image : jdbc.queryForList("""
+                SELECT p.partner_sku,COALESCE(NULLIF(p.image_url,''),s.image_url) AS image_url
+                FROM md_partner_sku p LEFT JOIN md_sku s ON s.id=p.sku_id
+                WHERE p.site_code=? AND p.business_model='noon'
+                """, site)) {
+            if (image.get("image_url") != null) images.put(image.get("partner_sku").toString(), image.get("image_url").toString());
+        }
+        var rows = jdbc.queryForList("""
+                SELECT r.request_nr,r.shipment_nr,r.request_status,r.request_type,r.disposition,
+                       r.shipment_status,r.shipped_at,r.lines_json,r.synced_at,
+                       c.confirmed_lines,c.occurred_at
+                FROM noon_rtv_shipment r LEFT JOIN noon_rtv_confirmation c
+                  ON c.site_code=r.site_code AND c.shipment_nr=r.shipment_nr
+                WHERE r.site_code=? ORDER BY r.id ASC
                 """, site);
+        for (var row : rows) {
+            try {
+                var lines = (ArrayNode) json.readTree(row.get("lines_json").toString());
+                for (var line : lines) {
+                    var item = (com.fasterxml.jackson.databind.node.ObjectNode) line;
+                    if (!item.hasNonNull("imageUrl") || item.path("imageUrl").asText().isBlank())
+                        item.put("imageUrl", images.getOrDefault(item.path("partnerSku").asText(), ""));
+                }
+                row.put("lines_json", lines.toString());
+            } catch (JsonProcessingException e) {
+                throw new IllegalStateException("退仓商品明细格式异常", e);
+            }
+        }
+        return rows;
     }
 
     public synchronized int sync(String siteCode) {
@@ -67,7 +92,8 @@ public class NoonRtvService {
                 if (!shipments.isArray() && !shipments.isNull()) throw new IllegalStateException("退仓运输单信息缺失");
                 if (shipments.isNull() || shipments.isEmpty()) {
                     records.add(new Shipment(requestNr, "REQUEST:" + requestNr, request.path("status_code").asText(""),
-                            request.path("request_type").asText(""), disposition(request), "", "", "[]"));
+                            request.path("request_type").asText(""), disposition(request), "", "",
+                            requestLines(site, requestNr)));
                 }
                 for (var shipment : shipments) {
                     String shipmentNr = required(shipment, "awb_nr");
@@ -83,6 +109,7 @@ public class NoonRtvService {
                         var item = lines.addObject();
                         item.put("partnerSku", required(line, "partner_sku"));
                         item.put("sku", line.path("sku").asText(""));
+                        item.put("imageUrl", line.path("image_url").asText(""));
                         if (!line.path("qty").canConvertToInt() || line.path("qty").asInt() < 0)
                             throw new IllegalStateException("退仓数量无效");
                         item.put("quantity", line.path("qty").asInt());
@@ -109,6 +136,43 @@ public class NoonRtvService {
                     row.shipmentStatus(),row.shippedAt(),row.lines());
         });
         return records.size();
+    }
+
+    private String requestLines(String site, String requestNr) {
+        if (!requestNr.matches("[A-Za-z0-9_-]{1,128}"))
+            throw new IllegalStateException("退仓申请编号无效");
+        ArrayNode lines = json.createArrayNode();
+        int page = 1;
+        Integer pages = null;
+        do {
+            JsonNode detail = client.rtvGet(ROOT + "stock_return_request/" + requestNr + "?page=" + page, site).path("data");
+            JsonNode pagination = detail.path("pagination");
+            if (!requestNr.equals(detail.path("return_request_nr").asText()) || !detail.path("lines").isArray()
+                    || !pagination.path("page").isIntegralNumber() || pagination.path("page").asInt() != page
+                    || !pagination.path("total_pages").isIntegralNumber())
+                throw new IllegalStateException("退仓申请明细不完整");
+            int total = pagination.path("total_pages").asInt();
+            if (total < 0 || total > 500 || (pages != null && pages != total))
+                throw new IllegalStateException("退仓申请明细页数异常");
+            pages = total;
+            for (var line : detail.path("lines")) {
+                JsonNode product = line.path("product_details");
+                var item = lines.addObject();
+                item.put("partnerSku", product.path("partner_sku").asText(""));
+                item.put("sku", line.path("sku").asText(""));
+                item.put("imageUrl", product.path("image").asText(""));
+                item.put("source", "REQUEST");
+                for (String field : List.of("qty", "shipped_qty", "cancelled_qty")) {
+                    JsonNode quantity = line.path(field);
+                    if (!quantity.isIntegralNumber() || !quantity.canConvertToInt() || quantity.asInt() < 0)
+                        throw new IllegalStateException("退仓申请数量不完整");
+                    item.put(field.equals("qty") ? "requested" : field.equals("shipped_qty") ? "processed" : "cancelled", quantity.asInt());
+                }
+                item.put("reason", line.path("reason").asText(""));
+            }
+            page++;
+        } while (page <= Math.max(1, pages));
+        return lines.toString();
     }
 
     private String disposition(JsonNode request) {

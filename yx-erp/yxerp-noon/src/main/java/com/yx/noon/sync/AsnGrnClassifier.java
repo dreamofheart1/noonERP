@@ -35,8 +35,8 @@ public final class AsnGrnClassifier {
             boolean rejected=(code.isTextual() && !code.asText().isBlank()) || !reasons.isEmpty();
             int qty=quantity(row,"qty_received");
             if (n == null) {
-                if (rejected && !includeRejectedInLimit) continue;
-                throw new IllegalArgumentException("收货商品不在申报明细中，需核对");
+                if (rejected && !includeRejectedInLimit) n=rows.computeIfAbsent(key,k->new Counts());
+                else throw new IllegalArgumentException("收货商品不在申报明细中，需核对");
             }
             n.evidence = true;
             if(rejected)n.rejected=add(n.rejected,qty); else n.received=add(n.received,qty);

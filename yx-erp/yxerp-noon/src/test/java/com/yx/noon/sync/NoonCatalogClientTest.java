@@ -10,6 +10,13 @@ import static org.mockito.Mockito.*;
 class NoonCatalogClientTest
 {
     private final ObjectMapper json = new ObjectMapper();
+    @Test void mapsNoonVersionedImagesAndRejectsUnknownPaths() throws Exception
+    {
+        var nsku = NoonCatalogClient.parse(json.readTree("{\"partner_sku\":\"A\",\"catalog_sku\":\"N51243413A\",\"content\":{\"image\":\"v1633599602/N51243413A_1.jpg\"}}"));
+        assertEquals("https://f.nooncdn.com/p/v1633599602/N51243413A_1.jpg", nsku.imageUrl());
+        var unknown = NoonCatalogClient.parse(json.readTree("{\"partner_sku\":\"A\",\"content\":{\"image\":\"v1/../../other.jpg\"}}"));
+        assertNull(unknown.imageUrl());
+    }
     @Test void readsEveryPageAndMapsItems() throws Exception
     {
         NoonApiClient api = mock(NoonApiClient.class);

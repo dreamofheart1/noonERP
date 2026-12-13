@@ -20,7 +20,7 @@ class AsnGrnClassifierTest {
         assertTrue(overReceived.review());
         assertEquals("正常实收数量超过申报，需核对", overReceived.note());
     }
-    @Test void inventoryBookSkipsUnlistedRejectedItemButFlagsUnlistedAcceptedItem() throws Exception {
+    @Test void inventoryBookIncludesUnlistedRejectedItemButFlagsUnlistedAcceptedItem() throws Exception {
         var declared = json.readTree("""
                 [{"partner_sku":"P","sku":"N","qty":40}]
                 """);
@@ -29,8 +29,10 @@ class AsnGrnClassifierTest {
                  {"partner_sku":"EXTRA","sku":"OTHER","qty_received":27,"id_partner_asn_received_line":2,"reject_reason_code":"rr_extra_item","reject_reasons":[]}]
                 """);
         var rows = AsnGrnClassifier.classifyForInventoryBook(declared, received);
-        assertEquals(1, rows.size());
+        assertEquals(2, rows.size());
         assertEquals(40, rows.get(0).received());
+        assertEquals("EXTRA", rows.get(1).partnerSku());
+        assertEquals(27, rows.get(1).rejected());
         var extra = (com.fasterxml.jackson.databind.node.ObjectNode) received.get(1);
         extra.putNull("reject_reason_code");
         assertThrows(IllegalArgumentException.class, () -> AsnGrnClassifier.classifyForInventoryBook(declared, received));

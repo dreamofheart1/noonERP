@@ -12,7 +12,11 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class InventoryBookCreationService {
     public record Request(String siteCode, String warehouseCode, String warehouseName,
-                          String openingMode, Long snapshotRunId) {}
+                          String openingMode, Long snapshotRunId, Boolean includeRtv) {
+        public Request(String siteCode, String warehouseCode, String warehouseName, String openingMode, Long snapshotRunId) {
+            this(siteCode, warehouseCode, warehouseName, openingMode, snapshotRunId, false);
+        }
+    }
     private final JdbcTemplate jdbc;
     private final SiteAuthGuard guard;
     private final WarehouseService warehouses;
@@ -40,8 +44,8 @@ public class InventoryBookCreationService {
         }
         long warehouseId = warehouses.save(new WarehouseInput(request.warehouseCode(), site,
                 request.warehouseName(), "FBN", "FBN", true, "ACTIVE"));
-        jdbc.update("INSERT INTO noon_inventory_book(site_code,warehouse_id,opening_mode,opening_snapshot_id,status) VALUES(?,?,?,?,?)",
-                site, warehouseId, request.openingMode(), request.snapshotRunId(), "INITIALIZING");
+        jdbc.update("INSERT INTO noon_inventory_book(site_code,warehouse_id,opening_mode,opening_snapshot_id,status,include_rtv) VALUES(?,?,?,?,?,?)",
+                site, warehouseId, request.openingMode(), request.snapshotRunId(), "INITIALIZING", Boolean.TRUE.equals(request.includeRtv()));
         return warehouseId;
     }
 }

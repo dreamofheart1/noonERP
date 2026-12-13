@@ -103,6 +103,9 @@
     </el-dialog>
     <el-dialog v-model="confirmationOpen" title="确认 ASN 实收数量" width="min(820px, 95vw)" append-to-body>
     <el-tag>{{ confirmation?.confirmed ? '已确认' : '待确认' }}</el-tag>
+    <el-alert title="确认数量填写实际进入 Noon 仓的总数，包括已入仓的损坏品。" type="info" :closable="false" />
+    <el-alert title="未申报但出现在拒收明细中的商品也会列出，默认确认 0，请按实际进仓情况填写。" type="info" :closable="false" />
+    <el-alert v-if="confirmation?.confirmed" title="修改确认数量不会自动改变已建仓库的库存。" type="info" :closable="false" />
     <el-table :data="confirmation?.lines || []" border>
       <el-table-column prop="partnerSku" label="Partner SKU" />
       <el-table-column prop="sku" label="Noon SKU" />
@@ -110,14 +113,13 @@
       <el-table-column prop="received" label="平台正常实收" />
       <el-table-column label="确认实收数量" width="180">
         <template #default="{ row }">
-          <el-input-number v-if="!confirmation.confirmed" v-model="row.confirmed" :min="0" :max="row.received" :precision="0" />
-          <span v-else>{{ row.confirmed }}</span>
+          <el-input-number v-model="row.confirmed" :min="0" :precision="0" />
         </template>
       </el-table-column>
     </el-table>
     <template #footer>
       <el-button @click="confirmationOpen = false">关闭</el-button>
-      <el-button v-if="!confirmation?.confirmed" v-hasPermi="['noon:inventory:asn:receive']" type="primary" :loading="confirmationBusy" @click="saveConfirmation">确认整张 ASN</el-button>
+      <el-button v-hasPermi="['noon:inventory:asn:receive']" type="primary" :loading="confirmationBusy" @click="saveConfirmation">{{ confirmation?.confirmed ? '保存修改' : '确认整张 ASN' }}</el-button>
     </template>
     </el-dialog>
   </div>

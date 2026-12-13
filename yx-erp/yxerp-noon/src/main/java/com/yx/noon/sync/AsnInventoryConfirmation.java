@@ -33,10 +33,10 @@ public class AsnInventoryConfirmation {
         if (request == null || request.lines() == null) throw new IllegalArgumentException("确认内容不能为空");
         var row = find(request.siteCode(), request.platformAsnNr(), true);
         Detail detail = read(row);
-        if (detail.confirmed()) throw new IllegalArgumentException("该 ASN 已确认");
-        if (!detail.evidence().equals(request.evidence()) || detail.lines().size() != request.lines().size())
+        if (!Objects.equals(detail.evidence(), request.evidence()) || detail.lines().size() != request.lines().size())
             throw new IllegalArgumentException("平台明细已变化，请重新打开确认");
         boolean bulk = Boolean.TRUE.equals(request.bulk());
+        if (bulk && detail.confirmed()) throw new IllegalArgumentException("该 ASN 已确认，请单独修改");
         if (bulk && (row.get("expected_qty") == null
                 || !row.get("expected_qty").equals(row.get("qty_received"))))
             throw new IllegalArgumentException("整单预期数量和已收数量不一致，请单独确认");
@@ -45,20 +45,23 @@ public class AsnInventoryConfirmation {
             Line expected = detail.lines().get(i), submitted = request.lines().get(i);
             if (submitted == null || !expected.partnerSku().equals(submitted.partnerSku())
                     || !expected.sku().equals(submitted.sku()) || submitted.confirmed() < 0
-                    || submitted.confirmed() > expected.received()
-                    || (bulk && (expected.declared() != expected.received()
+                    || (bulk && (expected.declared() == 0 || expected.declared() != expected.received()
                         || submitted.confirmed() != expected.received())))
-                throw new IllegalArgumentException("确认数量须介于零和平台正常实收之间");
+                throw new IllegalArgumentException("确认数量不能小于零，批量确认须与正常实收一致");
             confirmed.add(new Line(expected.partnerSku(), expected.sku(), expected.declared(), expected.received(), submitted.confirmed()));
         }
-        jdbc.update("INSERT INTO noon_asn_inventory_confirmation(platform_asn_id,receipt_snapshot,confirmed_rows,confirmed_by) VALUES (?,?,?,?)",
-                row.get("id"), row.get("items_json").toString(), json.writeValueAsString(confirmed), guard.requireCurrentUserId());
+        if (detail.confirmed())
+            jdbc.update("UPDATE noon_asn_inventory_confirmation SET confirmed_rows=?,confirmed_by=?,confirmed_at=CURRENT_TIMESTAMP WHERE platform_asn_id=?",
+                    json.writeValueAsString(confirmed), guard.requireCurrentUserId(), row.get("id"));
+        else
+            jdbc.update("INSERT INTO noon_asn_inventory_confirmation(platform_asn_id,receipt_snapshot,confirmed_rows,confirmed_by) VALUES (?,?,?,?)",
+                    row.get("id"), row.get("items_json").toString(), json.writeValueAsString(confirmed), guard.requireCurrentUserId());
     }
 
     private Map<String,Object> find(String site, String nr, boolean lock) {
         guard.requireSite(NoonSellerLabClient.requireSite(site));
         var rows = jdbc.queryForList("""
-                SELECT p.id,p.status,p.expected_qty,p.qty_received,p.items_json,c.confirmed_rows FROM noon_asn_platform p
+                SELECT p.id,p.status,p.expected_qty,p.qty_received,p.items_json,c.confirmed_rows,c.receipt_snapshot FROM noon_asn_platform p
                 LEFT JOIN noon_asn_inventory_confirmation c ON c.platform_asn_id=p.id
                 WHERE p.site_code=? AND p.platform_asn_nr=?
                 """ + (lock ? " FOR UPDATE" : ""), site, nr);
@@ -67,8 +70,20 @@ public class AsnInventoryConfirmation {
     }
 
     private Detail read(Map<String,Object> row) throws JsonProcessingException {
-        if (row.get("confirmed_rows") != null)
-            return new Detail(null, true, json.readValue(row.get("confirmed_rows").toString(), new TypeReference<>() {}));
+        if (row.get("confirmed_rows") != null) {
+            String saved = row.get("confirmed_rows").toString();
+            var lines = new ArrayList<Line>(json.readValue(saved, new TypeReference<List<Line>>() {}));
+            String snapshot = Objects.toString(row.get("receipt_snapshot"), "{}");
+            var doc = json.readTree(snapshot);
+            if (doc.path("declaredSinglePage").asBoolean()) {
+                var keys = new HashSet<List<String>>();
+                for (var line : lines) keys.add(List.of(line.partnerSku(), line.sku()));
+                for (var item : AsnGrnClassifier.classifyForInventoryBook(doc.get("declared"), doc.get("received")))
+                    if (item.declared() == 0 && item.rejected() > 0 && keys.add(List.of(item.partnerSku(), item.sku())))
+                        lines.add(new Line(item.partnerSku(), item.sku(), 0, 0, 0));
+            }
+            return new Detail(AsnReceiptReviewService.sha256(saved + snapshot), true, lines);
+        }
         if (!"ASN_STATUS_INBOUNDED".equals(row.get("status"))) throw new IllegalArgumentException("仅已入仓 ASN 可以确认");
         String raw = Objects.toString(row.get("items_json"), "{}");
         var doc = json.readTree(raw);

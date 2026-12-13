@@ -77,6 +77,7 @@
           <SnapshotPicker v-model="snapshotId" :site="form.siteCode" placeholder="请选择期初快照" />
         </el-form-item>
         <el-alert :closable="false" type="warning" title="建仓后把已确认实收和已送达销售算入本仓库存。无法匹配的商品列为待核，退货及其他调整暂未自动入账。" />
+        <el-form-item><el-checkbox v-model="includeRtv">扣除已确认的退仓和销毁数量</el-checkbox></el-form-item>
         <el-form-item v-if="openingMode === 'zero'" style="margin-top:16px"><el-button :loading="previewLoading" :disabled="form.siteCode !== 'AE'" @click="previewHistory">试算历史数据</el-button></el-form-item>
         <div v-if="preview" class="preview-summary">已入仓 ASN {{ preview.asnCount }} 张 · FBN 已送达 {{ preview.salesCount }} 件 · 待核 {{ preview.issues.length }} 项
           <el-alert type="info" :closable="false" title="仅供核对：按正常实收减去已送达试算，尚未计入退货或其他库存调整，不会创建仓库或修改库存。" />
@@ -140,7 +141,7 @@ import { useRouter } from "vue-router"
 import { useSiteScope } from "@/composables/useSiteScope"
 import InventoryBooks from './InventoryBooks.vue'
 import SnapshotPicker from './SnapshotPicker.vue'
-const bookDialog = ref(), snapshotId = ref(), creating = ref(false)
+const bookDialog = ref(), snapshotId = ref(), creating = ref(false), includeRtv = ref(false)
 import { bookApi, listWarehouse, getWarehouse, addWarehouse, updateWarehouse, changeWarehouseStatus, deleteWarehouse } from "@/api/noon/masterdata/warehouse"
 import { previewNoonHistory } from "@/api/noon/sellerlab"
 const { proxy } = getCurrentInstance()
@@ -221,7 +222,7 @@ function reset() {
 function handleQuery() { queryParams.value.pageNum = 1; getList() }
 function resetQuery() { proxy.resetForm("queryRef"); handleQuery() }
 function handleSelectionChange(sel) { ids.value = sel.map(i => i.id); single.value = sel.length !== 1 }
-function handleAdd() { reset(); open.value = true; title.value = "添加仓库" }
+function handleAdd() { reset(); includeRtv.value = false; open.value = true; title.value = "添加仓库" }
 function handleUpdate(row) {
   reset()
   const _id = row.id || ids.value[0]
@@ -236,7 +237,7 @@ function submitForm() {
       const snapshotRunId = openingMode.value === 'snapshot' ? snapshotId.value : null
       if (openingMode.value === 'snapshot' && !snapshotRunId) return proxy.$modal.msgWarning('请选择期初快照')
       creating.value = true
-      bookApi.create({ siteCode, warehouseCode, warehouseName, snapshotRunId, openingMode: openingMode.value.toUpperCase() })
+      bookApi.create({ siteCode, warehouseCode, warehouseName, snapshotRunId, includeRtv: includeRtv.value, openingMode: openingMode.value.toUpperCase() })
         .then(() => {
           open.value = false
           getList()

@@ -7,6 +7,13 @@ import java.util.*;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 class InventoryBookAsnSourceTest {
+ @Test void includesManuallyConfirmedRejectedGoodsExactlyOnce() {
+  var db=mock(JdbcTemplate.class);
+  String doc="{\"declaredSinglePage\":true,\"received\":[{\"partner_sku\":\"P022\",\"sku\":\"N022\",\"id_partner_asn_received_line\":7,\"qty_received\":27,\"created_at\":\"2026-01-01T00:00:00Z\",\"reject_reason_code\":\"DAMAGED\",\"reject_reasons\":[]}]}";
+  when(db.queryForList(anyString(),eq("AE"))).thenReturn(List.of(Map.of("platform_asn_nr","A","items_json",doc,"confirmed_rows","[{\"partnerSku\":\"P022\",\"sku\":\"N022\",\"confirmed\":27}]")));
+  var result=new InventoryBookAsnSource(db,mock(SiteAuthGuard.class)).load("AE",true);
+  assertEquals(1,result.events().size());assertEquals(27,result.events().get(0).change());assertTrue(result.issues().isEmpty());
+ }
  @Test void excludesRejectedAndFlagsMissingTimezone() {
   var db=mock(JdbcTemplate.class);
   String doc="{\"declaredSinglePage\":true,\"declared\":[{\"partner_sku\":\"S\",\"sku\":\"N\",\"qty\":3}],\"received\":[{\"partner_sku\":\"S\",\"sku\":\"N\",\"id_partner_asn_received_line\":1,\"qty_received\":1,\"created_at\":\"2026-01-01T00:00:00Z\",\"reject_reason_code\":null,\"reject_reasons\":[]},{\"partner_sku\":\"S\",\"sku\":\"N\",\"id_partner_asn_received_line\":2,\"qty_received\":1,\"created_at\":\"2026-01-01 00:00:00\",\"reject_reason_code\":null,\"reject_reasons\":[]},{\"partner_sku\":\"S\",\"sku\":\"N\",\"id_partner_asn_received_line\":3,\"qty_received\":1,\"reject_reason_code\":\"DAMAGED\",\"reject_reasons\":[]}]}";

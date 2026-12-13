@@ -25,6 +25,9 @@ public class InventoryBookService {
     private final InventoryBookOpeningLoader openings;
     private final WarehouseService warehouses;
     private final ObjectMapper json = new ObjectMapper();
+    private NoonRtvConfirmationService rtv;
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setRtv(NoonRtvConfirmationService rtv) { this.rtv = rtv; }
 
     public InventoryBookService(JdbcTemplate jdbc, SiteAuthGuard guard, InventoryBookCreationService creation,
             InventoryBookInitializationPlanner planner, InventoryBookOpeningLoader openings, WarehouseService warehouses) {
@@ -90,6 +93,13 @@ public class InventoryBookService {
         } else {
             plan = planner.plan(site, (String) book.get("opening_mode"),
                     snapshot == null ? null : snapshot.longValue(), Instant.now());
+        }
+        if (Boolean.TRUE.equals(book.get("include_rtv")) || (book.get("include_rtv") instanceof Number n && n.intValue() == 1)) {
+            var extra = rtv.events(site);
+            var result = InventoryBookReplay.calculate(plan.quantities(), plan.start(), plan.end(), extra);
+            var allEvents = new ArrayList<>(plan.events());
+            allEvents.addAll(result.events());
+            plan = new InventoryBookInitializationPlanner.Plan(plan.start(), plan.end(), result.quantities(), allEvents, plan.issues());
         }
         var old = new HashMap<Key,InventoryBookReplay.Event>();
         for (var row : jdbc.queryForList("SELECT source_type,source_id,partner_sku,qty_change,occurred_at FROM noon_inventory_book_event WHERE book_id=?", id)) {

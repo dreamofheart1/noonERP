@@ -9,9 +9,11 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/noon/sellerlab/rtv")
 public class NoonRtvController {
     private final NoonRtvService service;
+    private final com.yx.noon.sync.NoonRtvConfirmationService confirmations;
 
-    public NoonRtvController(NoonRtvService service) {
+    public NoonRtvController(NoonRtvService service, com.yx.noon.sync.NoonRtvConfirmationService confirmations) {
         this.service = service;
+        this.confirmations = confirmations;
     }
 
     @PreAuthorize("@ss.hasPermi('noon:masterdata:sku:list')")
@@ -24,5 +26,12 @@ public class NoonRtvController {
     @PostMapping("/sync")
     public AjaxResult sync(@RequestParam String siteCode) {
         return AjaxResult.success(service.sync(siteCode));
+    }
+    @PreAuthorize("@ss.hasPermi('noon:masterdata:sku:save')")
+    @PostMapping("/confirm")
+    public AjaxResult confirm(@RequestBody com.yx.noon.sync.NoonRtvConfirmationService.Request request)
+            throws com.fasterxml.jackson.core.JsonProcessingException {
+        confirmations.confirm(request);
+        return AjaxResult.success();
     }
 }

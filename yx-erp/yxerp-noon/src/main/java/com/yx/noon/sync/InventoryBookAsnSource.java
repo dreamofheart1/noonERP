@@ -9,7 +9,7 @@ import java.util.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
-/** 从平台 ASN 读取可验证的正常实收事件；不修改库存。 */
+/** 从平台 ASN 读取人工确认的入仓事件；不修改库存。 */
 @Service
 public class InventoryBookAsnSource {
     public record Issue(String asn, String message) {}
@@ -43,8 +43,6 @@ public class InventoryBookAsnSource {
                 for (var line : confirmed) remaining.put(List.of(line.partnerSku(), line.sku()), line.confirmed());
                 for(JsonNode row:doc.path("received")) {
                     String partner=row.path("partner_sku").asText().trim(),sku=row.path("sku").asText().trim();
-                    JsonNode reason=row.get("reject_reason_code");
-                    if((reason!=null && reason.isTextual() && !reason.asText().isBlank()) || !row.path("reject_reasons").isEmpty()) continue;
                     var key = List.of(partner, sku);
                     int available = remaining.getOrDefault(key, 0);
                     int quantity = Math.min(available, row.path("qty_received").asInt());
@@ -62,6 +60,8 @@ public class InventoryBookAsnSource {
                     }
                     events.add(new InventoryBookReplay.Event("ASN",nr+":"+id,partner,quantity,when));
                 }
+                for (var entry : remaining.entrySet())
+                    if (entry.getValue() > 0) issues.add(new Issue(nr,entry.getKey().get(0)+"：确认数量超过收货明细，无法确定入仓时间和数量"));
             } catch(Exception e) {issues.add(new Issue(nr,e instanceof IllegalArgumentException?e.getMessage():"明细缺失或格式错误"));}
         }
         return new Receipts(List.copyOf(events),List.copyOf(issues));
