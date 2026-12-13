@@ -14,6 +14,11 @@
       </el-select>
     </div>
     <el-alert title="下方是系统当前库存：建账后，已处理的入仓和销售会更新这里的数量。它不是 Noon 平台实时库存。" type="info" :closable="false" show-icon class="warehouse-info" />
+    <div v-if="book" class="warehouse-info">
+      <el-button type="primary" :loading="updatingStock" v-hasPermi="['noon:masterdata:warehouse:save']" @click="updateStock">更新库存</el-button>
+      <el-button :loading="updatingStock" v-hasPermi="['noon:masterdata:warehouse:save']" @click="recalculateStock">从头重新计算</el-button>
+      <span style="margin-left:12px">上次计算：{{ book.calculated_at || '—' }}</span>
+    </div>
     <el-button v-if="warehouse && (book || warehouse.warehouseName?.includes('Noon'))" type="primary" icon="DataAnalysis" @click="openComparison" v-hasPermi="['noon:masterdata:sku:list']">库存对账</el-button>
     <div v-if="openingSources.length" class="warehouse-info">
       <strong>已确认的期初来源</strong>
@@ -88,8 +93,27 @@ import { listWarehouseStock, listWarehouseOpeningSources } from '@/api/noon/inve
 import { listFbnRunItems, listFbnRuns, listFbnCompare } from '@/api/noon/sellerlab'
 const route = useRoute()
 const router = useRouter()
+const { proxy } = getCurrentInstance()
 const warehouse = ref(null)
 const book = ref(null)
+const updatingStock = ref(false)
+async function runStockCalculation(recalculate) {
+  const current = book.value
+  if (!current) return
+  if (recalculate) await proxy.$modal.confirm('将按原来的期初和当前数据重新计算这座仓库的库存，是否继续？')
+  updatingStock.value = true
+  try {
+    if (recalculate) await bookApi.refresh(current.book_id)
+    else await bookApi.update(current.book_id)
+    const { data } = await bookApi.list(warehouse.value.siteCode)
+    book.value = data.find(row => row.book_id === current.book_id)
+    await loadStock()
+    if (book.value?.issue_count) proxy.$modal.msgWarning(`库存已更新，有 ${book.value.issue_count} 项待核对`)
+    else proxy.$modal.msgSuccess('库存已更新')
+  } finally { updatingStock.value = false }
+}
+function updateStock() { return runStockCalculation(false) }
+function recalculateStock() { return runStockCalculation(true) }
 const availableRuns = ref([]), selectedRunId = ref(null)
 const snapshotQuantities = ref(new Map())
 const onlyDifferences = ref(false), snapshotLoadingValues = ref(false), snapshotReady = ref(false)

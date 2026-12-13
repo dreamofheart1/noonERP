@@ -29,6 +29,13 @@ public class InventoryBookController {
     }
 
     @PreAuthorize(WRITE)
+    @PostMapping("/{id}/update")
+    public AjaxResult update(@PathVariable long id) throws JsonProcessingException {
+        service.update(id);
+        return AjaxResult.success();
+    }
+
+    @PreAuthorize(WRITE)
     @PostMapping("/{id}/refresh")
     public AjaxResult refresh(@PathVariable long id) throws JsonProcessingException {
         service.refresh(id);

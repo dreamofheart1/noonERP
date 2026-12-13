@@ -94,6 +94,54 @@ class InventoryBookServiceTest {
                 Arrays.equals(rows.get(0),new Object[]{3L,"ASN","1","S",4,time.toString()})));
     }
 
+    @Test void manualUpdatePostsOnlyTheDifference() throws Exception {
+        setupEvent(2);
+        when(db.queryForList(contains("JOIN md_warehouse"),eq(3L))).thenReturn(List.of(Map.of(
+                "site_code","AE","warehouse_id",11L,"status","TRIAL","opening_mode","ZERO")));
+        when(db.queryForList(contains("FROM md_partner_sku"),eq("AE")))
+                .thenReturn(List.of(Map.of("partner_sku","S","sku_id",21L)));
+        service.update(3);
+        verify(db).update(contains("ON DUPLICATE KEY UPDATE qty_available"),eq(21L),eq(11L),eq("AE"),eq(2));
+        verify(db,never()).update(contains("DELETE FROM inv_stock_ledger"),any(),any());
+    }
+
+    @Test void manualUpdateDoesNotPostUnchangedEventAgain() throws Exception {
+        setupEvent(4);
+        when(db.queryForList(contains("JOIN md_warehouse"),eq(3L))).thenReturn(List.of(Map.of(
+                "site_code","AE","warehouse_id",11L,"status","TRIAL","opening_mode","ZERO")));
+        service.update(3);
+        verify(db,never()).update(contains("ON DUPLICATE KEY UPDATE qty_available"),any(),any(),any(),any());
+    }
+
+    @Test void legacyBookMustBeRecalculatedBeforeIncrementalUpdate() throws Exception {
+        setupBook();
+        assertThrows(IllegalArgumentException.class, () -> service.update(3));
+        verifyNoInteractions(planner);
+    }
+
+    @Test void manualUpdateDeductsNewDeliveredSaleOnce() throws Exception {
+        when(db.queryForList(contains("JOIN md_warehouse"),eq(3L))).thenReturn(List.of(Map.of(
+                "site_code","AE","warehouse_id",11L,"status","TRIAL","opening_mode","ZERO")));
+        when(db.queryForList(contains("FROM noon_inventory_book_event"),eq(3L))).thenReturn(List.of());
+        when(db.queryForList(contains("FROM md_partner_sku"),eq("AE"))).thenReturn(List.of(Map.of("partner_sku","S","sku_id",21L)));
+        var event = new InventoryBookReplay.Event("SALE","item-1","S",-1,time);
+        when(planner.plan(eq("AE"),eq("ZERO"),isNull(),any())).thenReturn(
+                new InventoryBookInitializationPlanner.Plan(null,time,Map.of("S",-1),List.of(event),List.of()));
+        service.update(3);
+        verify(db).update(contains("ON DUPLICATE KEY UPDATE qty_available"),eq(21L),eq(11L),eq("AE"),eq(-1));
+    }
+
+    @Test void manualUpdateUsesOriginalSnapshotBoundary() throws Exception {
+        when(db.queryForList(contains("JOIN md_warehouse"),eq(3L))).thenReturn(List.of(Map.of(
+                "site_code","AE","warehouse_id",11L,"status","TRIAL","opening_mode","SNAPSHOT",
+                "opening_snapshot_id",5L,"opening_at",time.toString(),"opening_quantities","{\"S\":4}")));
+        when(planner.replay(eq("AE"),eq(time),eq(Map.of("S",4)),any())).thenReturn(
+                new InventoryBookInitializationPlanner.Plan(time,time,Map.of("S",4),List.of(),List.of()));
+        service.update(3);
+        verify(planner).replay(eq("AE"),eq(time),eq(Map.of("S",4)),any());
+        verifyNoInteractions(loader);
+    }
+
     @Test void deletesOnlyOwnedTrialWarehouse() {
         setupBook();
         when(db.update("DELETE FROM noon_inventory_book WHERE book_id=?",3L)).thenReturn(1);

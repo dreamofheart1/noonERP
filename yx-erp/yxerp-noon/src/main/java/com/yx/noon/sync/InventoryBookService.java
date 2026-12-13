@@ -73,7 +73,20 @@ public class InventoryBookService {
     }
 
     public void refresh(long id) throws JsonProcessingException {
+        calculate(id, false);
+    }
+
+    /** 根据当前来源和该仓已处理事件的差额更新库存；来源检查仍会读取历史记录。 */
+    public void update(long id) throws JsonProcessingException {
+        calculate(id, true);
+    }
+
+    private void calculate(long id, boolean incremental) throws JsonProcessingException {
         var book = book(id, true);
+        if (incremental && "INITIALIZING".equals(book.get("status")))
+            throw new IllegalArgumentException("仓库尚未初始化");
+        if (incremental && book.get("quantities") != null)
+            throw new IllegalArgumentException("该仓库尚未写入库存，请先使用从头重新计算");
         Number snapshot = (Number) book.get("opening_snapshot_id");
         String site = (String) book.get("site_code");
         InventoryBookInitializationPlanner.Plan plan;
@@ -108,12 +121,16 @@ public class InventoryBookService {
                     ((Number) row.get("qty_change")).intValue(), Instant.parse((String) row.get("occurred_at"))));
         }
         var quantities = new HashMap<>(plan.quantities());
+        Map<String,Integer> delta = new HashMap<>();
         var issues = new ArrayList<>(plan.issues());
         var replacementKeys = new HashSet<Key>();
         List<Object[]> inserts = new ArrayList<>();
         for (var event : plan.events()) {
             Key key = new Key(event.type(), event.id());
             if (old.remove(key, event)) continue;
+            var previous = old.get(key);
+            if (previous != null) delta.merge(previous.sku(), -previous.change(), Math::addExact);
+            delta.merge(event.sku(), event.change(), Math::addExact);
             replacementKeys.add(key);
             inserts.add(new Object[]{id,event.type(),event.id(),event.sku(),event.change(),event.occurredAt().toString()});
         }
@@ -128,10 +145,17 @@ public class InventoryBookService {
                 quantities.merge(event.sku(), event.change(), Math::addExact);
                 remaining.remove();
                 retainedSales++;
+            } else if (incremental && "ASN".equals(event.type()) && !replacementKeys.contains(entry.getKey())
+                    && issues.stream().anyMatch(issue -> event.id().startsWith(issueAsnPrefix(issue)))) {
+                remaining.remove();
             }
         }
         if (retainedSales > 0)
             issues.add("保留 " + retainedSales + " 条已确认销售扣减，当前销售明细未重现，请核对库存流水");
+        for (var entry : old.entrySet()) {
+            if (!replacementKeys.contains(entry.getKey()))
+                delta.merge(entry.getValue().sku(), -entry.getValue().change(), Math::addExact);
+        }
         if (!old.isEmpty()) jdbc.batchUpdate("DELETE FROM noon_inventory_book_event WHERE book_id=? AND source_type=? AND source_id=?",
                 old.keySet().stream().map(k -> new Object[]{id,k.type(),k.id()}).toList());
         if (!inserts.isEmpty()) jdbc.batchUpdate("""
@@ -139,10 +163,35 @@ public class InventoryBookService {
                 VALUES(?,?,?,?,?,?)
                 """, inserts);
         long warehouseId = ((Number) book.get("warehouse_id")).longValue();
-        writeStock(warehouseId, site, quantities, issues);
+        if (incremental) applyStockDelta(warehouseId, site, delta);
+        else writeStock(warehouseId, site, quantities, issues);
         jdbc.update("UPDATE noon_inventory_book SET quantities=NULL,issues=?,status=?,calculated_at=? WHERE book_id=?",
                 json.writeValueAsString(issues), issues.isEmpty() ? "TRIAL" : "REVIEW",
                 LocalDateTime.ofInstant(plan.end(), ZoneId.of("Asia/Shanghai")), id);
+    }
+
+    private static String issueAsnPrefix(String issue) {
+        if (!issue.startsWith("ASN ")) return "\u0000";
+        int end = issue.indexOf('：');
+        return end < 5 ? "\u0000" : issue.substring(4, end) + ":";
+    }
+
+    private void applyStockDelta(long warehouseId, String site, Map<String,Integer> delta) {
+        delta.entrySet().removeIf(e -> e.getValue() == 0);
+        if (delta.isEmpty()) return;
+        var mappings = new HashMap<String,Long>();
+        var counts = new HashMap<Long,Integer>();
+        for (var row : jdbc.queryForList("SELECT partner_sku,sku_id FROM md_partner_sku WHERE site_code=? AND business_model='noon'", site)) {
+            long sku = ((Number) row.get("sku_id")).longValue();
+            mappings.put((String) row.get("partner_sku"), sku);
+            counts.merge(sku, 1, Integer::sum);
+        }
+        for (var entry : new TreeMap<>(delta).entrySet()) {
+            Long sku = mappings.get(entry.getKey());
+            if (sku == null || counts.get(sku) != 1)
+                throw new IllegalStateException(entry.getKey() + "：商品映射缺失或不唯一，库存未更新");
+            jdbc.update("INSERT INTO inv_stock_ledger(sku_id,warehouse_id,site_code,qty_available) VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE qty_available=qty_available+VALUES(qty_available)", sku, warehouseId, site, entry.getValue());
+        }
     }
 
     private void writeStock(long warehouseId, String site, Map<String,Integer> quantities, List<String> issues) {
