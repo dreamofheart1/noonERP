@@ -18,6 +18,7 @@
     <template v-else>
       <el-alert type="info" :closable="false" :title="`${site} 站点快照 · 拉取时间：${selected.captured_at}`" style="margin-bottom:12px" />
       <el-table v-loading="loading" :data="items" border>
+        <el-table-column label="图片" width="90" align="center"><template #default="{row}"><el-image v-if="row.image_url" :src="row.image_url" :preview-src-list="[row.image_url]" preview-teleported fit="contain" style="width:60px;height:60px"><template #error>暂无图片</template></el-image><span v-else>暂无图片</span></template></el-table-column>
         <el-table-column label="Partner SKU" prop="partner_sku" show-overflow-tooltip />
         <el-table-column label="Noon SKU" prop="sku" show-overflow-tooltip />
         <el-table-column label="官方仓" prop="warehouse_code" show-overflow-tooltip />

@@ -50,7 +50,7 @@ class NoonSellerLabSyncServiceTest
         jdbc.update("insert into sys_user_site(user_id,site_code,create_by,create_time) values "
                 + "(1,'AE',1,current_timestamp(3)), (1,'SA',1,current_timestamp(3)), (2,'SA',1,current_timestamp(3))");
         jdbc.execute("create table md_partner_sku (id bigint auto_increment primary key, partner_sku varchar(128),"
-                + "sku_id bigint, site_code varchar(16), business_model varchar(24))");
+                + "sku_id bigint, site_code varchar(16), business_model varchar(24), image_url varchar(512))");
         jdbc.execute("create table md_sku (id bigint auto_increment primary key, sku_code varchar(64), image_url varchar(512), name_en varchar(256), name_ar varchar(256))");
         jdbc.execute("create table md_warehouse (id bigint auto_increment primary key, warehouse_code varchar(64),"
                 + "site_code varchar(16), warehouse_name varchar(256), is_fbn int default 0, status varchar(16) default 'ACTIVE')");
@@ -136,6 +136,8 @@ class NoonSellerLabSyncServiceTest
     {
         FbnInventoryRow row = new FbnInventoryRow("AE", "NM1", "Z1", "AUH01", 12, 2, 14);
         assertThrows(IllegalStateException.class, () -> service.persistFbn("AE", List.of(row, row)));
+        FbnInventoryRow spaced = new FbnInventoryRow("AE", " NM1 ", "Z1", "AUH01", 12, 2, 14);
+        assertThrows(IllegalStateException.class, () -> service.persistFbn("AE", List.of(row, spaced)));
         assertEquals(0, jdbc.queryForObject("select count(*) from noon_fbn_sync_run", Integer.class));
         assertEquals(0, jdbc.queryForObject("select count(*) from noon_fbn_inventory_snapshot", Integer.class));
     }
@@ -226,7 +228,22 @@ class NoonSellerLabSyncServiceTest
     }
 
     @Test
+    void snapshotMatchingTrimsWhitespaceButKeepsRawCode() {
+        jdbc.update("insert into md_sku(id,sku_code,image_url) values(21,'SKU-028','https://example.test/028.jpg')");
+        jdbc.update("insert into md_partner_sku(partner_sku,sku_id,site_code,business_model) values('NM000028',21,'AE','noon')");
+        jdbc.update("insert into noon_fbn_sync_run(site_code,captured_at,db_started_at,row_count) values ('AE',TIMESTAMP '2026-12-08 10:00:00',CURRENT_TIMESTAMP,1)");
+        jdbc.update("insert into noon_fbn_inventory_snapshot(site_code,partner_sku,sku,warehouse_code,saleable,non_saleable,qty,captured_at,source,synced_at) values ('AE',' NM000028','N1','W1',0,1,1,TIMESTAMP '2026-12-08 10:00:00','test',CURRENT_TIMESTAMP)");
+        long id=((Number) service.fbnRuns("AE",0,20).rows().get(0).get("ID")).longValue();
+        var row=service.fbnRunItems("AE",id,0,20).rows().get(0);
+        assertEquals(" NM000028",row.get("PARTNER_SKU"));
+        assertEquals("SKU-028",row.get("SKU_CODE"));
+        assertEquals("https://example.test/028.jpg",row.get("IMAGE_URL"));
+    }
+
+    @Test
     void snapshotHistoryGroupsDaysAndReadsSelectedBatch() {
+        jdbc.update("insert into md_sku(id,sku_code,image_url) values(11,'SKU-P1','https://example.test/sku.jpg')");
+        jdbc.update("insert into md_partner_sku(partner_sku,sku_id,site_code,business_model,image_url) values('P1',11,'AE','noon','https://example.test/partner.jpg')");
         jdbc.update("insert into noon_fbn_sync_run(site_code,captured_at,db_started_at,row_count) values ('AE',TIMESTAMP '2026-12-08 10:00:00',CURRENT_TIMESTAMP,1),('AE',TIMESTAMP '2026-12-10 10:00:00',CURRENT_TIMESTAMP,1),('AE',TIMESTAMP '2026-12-10 11:00:00',CURRENT_TIMESTAMP,1),('SA',TIMESTAMP '2026-12-10 12:00:00',CURRENT_TIMESTAMP,0)");
         jdbc.update("insert into noon_fbn_inventory_snapshot(site_code,partner_sku,sku,warehouse_code,saleable,non_saleable,qty,captured_at,source,synced_at) values ('AE','P1','N1','W1',3,0,3,TIMESTAMP '2026-12-08 10:00:00','test',CURRENT_TIMESTAMP),('AE','P1','N1','W1',9,0,9,TIMESTAMP '2026-12-10 11:00:00','test',CURRENT_TIMESTAMP)");
         var runs=service.fbnRuns("AE",0,20);
@@ -234,6 +251,9 @@ class NoonSellerLabSyncServiceTest
         long latest=((Number)runs.rows().get(0).get("ID")).longValue();
         long previous=((Number)runs.rows().get(1).get("ID")).longValue();
         assertEquals(9,((Number)service.fbnRunItems("AE",latest,0,20).rows().get(0).get("SALEABLE")).intValue());
+        assertEquals("https://example.test/partner.jpg",service.fbnRunItems("AE",latest,0,20).rows().get(0).get("IMAGE_URL"));
+        jdbc.update("update md_partner_sku set image_url=null where partner_sku='P1'");
+        assertEquals("https://example.test/sku.jpg",service.fbnRunItems("AE",latest,0,20).rows().get(0).get("IMAGE_URL"));
         assertEquals(3,((Number)service.fbnRunItems("AE",previous,0,20).rows().get(0).get("SALEABLE")).intValue());
         assertThrows(IllegalArgumentException.class,()->service.fbnRunItems("SA",latest,0,20));
         jdbc.update("insert into md_warehouse(id,warehouse_code,site_code,warehouse_name,is_fbn) values(1,'NOON-AE','AE','Noon',1)");

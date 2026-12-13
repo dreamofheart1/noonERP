@@ -6,6 +6,11 @@ import com.fasterxml.jackson.databind.JsonNode;
 public record FbnInventoryRow(String siteCode, String partnerSku, String sku, String warehouseCode,
                               int saleable, int nonSaleable, int qty)
 {
+    public FbnInventoryRow {
+        if (partnerSku != null) partnerSku = partnerSku.trim();
+        if (sku != null) sku = sku.trim();
+    }
+
     public static FbnInventoryRow from(JsonNode n, String site)
     {
         return new FbnInventoryRow(site,

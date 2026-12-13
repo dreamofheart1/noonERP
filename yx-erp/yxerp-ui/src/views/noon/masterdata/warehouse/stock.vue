@@ -15,8 +15,8 @@
     </div>
     <el-alert title="下方是系统当前库存：建账后，已处理的入仓和销售会更新这里的数量。它不是 Noon 平台实时库存。" type="info" :closable="false" show-icon class="warehouse-info" />
     <div v-if="book" class="warehouse-info">
-      <el-button type="primary" :loading="updatingStock" v-hasPermi="['noon:masterdata:warehouse:save']" @click="updateStock">更新库存</el-button>
-      <el-button :loading="updatingStock" v-hasPermi="['noon:masterdata:warehouse:save']" @click="recalculateStock">从头重新计算</el-button>
+      <el-button type="primary" :loading="updatingStock === 'update'" :disabled="!!updatingStock" v-hasPermi="['noon:masterdata:warehouse:save']" @click="updateStock">更新库存</el-button>
+      <el-button :loading="updatingStock === 'recalculate'" :disabled="!!updatingStock" v-hasPermi="['noon:masterdata:warehouse:save']" @click="recalculateStock">从头重新计算</el-button>
       <span style="margin-left:12px">上次计算：{{ book.calculated_at || '—' }}</span>
     </div>
     <el-button v-if="warehouse && (book || warehouse.warehouseName?.includes('Noon'))" type="primary" icon="DataAnalysis" @click="openComparison" v-hasPermi="['noon:masterdata:sku:list']">库存对账</el-button>
@@ -38,7 +38,7 @@
     </el-form>
     <el-table v-loading="loading" :data="rows" border>
       <el-table-column label="图片" width="95" align="center"><template #default="{ row }"><el-image v-if="row.imageUrl" :src="row.imageUrl" :preview-src-list="[row.imageUrl]" preview-teleported fit="contain" style="width:60px;height:60px"><template #error>暂无图片</template></el-image><span v-else>暂无图片</span></template></el-table-column>
-      <el-table-column label="SKU" prop="skuCode" min-width="160" show-overflow-tooltip />
+      <el-table-column label="SKU" min-width="160" show-overflow-tooltip><template #default="{ row }">{{ row.skuCode }} <el-tag v-if="row.snapshotOnly" size="small" type="warning">仓库无记录</el-tag><el-tag v-if="row.unmapped" size="small" type="warning">编码待匹配</el-tag></template></el-table-column>
       <el-table-column label="商品名称" min-width="200" show-overflow-tooltip><template #default="{ row }">{{ row.nameEn || row.nameAr || '—' }}</template></el-table-column>
       <el-table-column label="当前可用库存" prop="qtyAvailable" width="130" align="center" />
       <el-table-column v-if="!isNoonReceived" label="在途" prop="qtyInTransit" width="110" align="center" />
@@ -91,17 +91,18 @@ import { useRoute, useRouter } from 'vue-router'
 import { bookApi, getWarehouse } from '@/api/noon/masterdata/warehouse'
 import { listWarehouseStock, listWarehouseOpeningSources } from '@/api/noon/inventory/ledger'
 import { listFbnRunItems, listFbnRuns, listFbnCompare } from '@/api/noon/sellerlab'
+import { buildInventoryRows } from './inventoryDifferences'
 const route = useRoute()
 const router = useRouter()
 const { proxy } = getCurrentInstance()
 const warehouse = ref(null)
 const book = ref(null)
-const updatingStock = ref(false)
+const updatingStock = ref(null)
 async function runStockCalculation(recalculate) {
   const current = book.value
   if (!current) return
   if (recalculate) await proxy.$modal.confirm('将按原来的期初和当前数据重新计算这座仓库的库存，是否继续？')
-  updatingStock.value = true
+  updatingStock.value = recalculate ? 'recalculate' : 'update'
   try {
     if (recalculate) await bookApi.refresh(current.book_id)
     else await bookApi.update(current.book_id)
@@ -110,12 +111,13 @@ async function runStockCalculation(recalculate) {
     await loadStock()
     if (book.value?.issue_count) proxy.$modal.msgWarning(`库存已更新，有 ${book.value.issue_count} 项待核对`)
     else proxy.$modal.msgSuccess('库存已更新')
-  } finally { updatingStock.value = false }
+  } finally { updatingStock.value = null }
 }
 function updateStock() { return runStockCalculation(false) }
 function recalculateStock() { return runStockCalculation(true) }
 const availableRuns = ref([]), selectedRunId = ref(null)
 const snapshotQuantities = ref(new Map())
+const snapshotItems = ref(new Map())
 const onlyDifferences = ref(false), snapshotLoadingValues = ref(false), snapshotReady = ref(false)
 const allStockRows = ref([])
 let latestSnapshotVersion = 0
@@ -124,6 +126,7 @@ async function loadLatestSnapshot(siteCode) {
   availableRuns.value = []
   selectedRunId.value = null
   snapshotQuantities.value = new Map()
+  snapshotItems.value = new Map()
   let offset = 0
   let total = 0
   do {
@@ -145,11 +148,13 @@ async function loadSelectedSnapshot() {
   const siteCode = warehouse.value.siteCode
   const runId = selectedRunId.value
   snapshotQuantities.value = new Map()
+  snapshotItems.value = new Map()
   snapshotReady.value = false
   if (!runId) return
   snapshotLoadingValues.value = true
   try {
   const quantities = new Map()
+  const items = new Map()
   let offset = 0
   let total = 0
   do {
@@ -158,6 +163,12 @@ async function loadSelectedSnapshot() {
     const batch = result.data?.rows || []
     total = Number(result.data?.total || 0)
     for (const row of batch) {
+      const code = row.sku_code || row.partner_sku
+      if (code) {
+        const previous = items.get(code) || { skuCode: code, qty: 0, unmapped: !row.sku_code, imageUrl: row.image_url }
+        previous.qty += Number(row.saleable || 0) + Number(row.non_saleable || 0)
+        items.set(code, previous)
+      }
       for (const key of new Set([row.partner_sku, row.sku_code].filter(Boolean))) {
         quantities.set(key, (quantities.get(key) || 0) + Number(row.saleable || 0) + Number(row.non_saleable || 0))
       }
@@ -166,8 +177,10 @@ async function loadSelectedSnapshot() {
     if (!batch.length) break
   } while (offset < total)
   snapshotQuantities.value = quantities
+  snapshotItems.value = items
   snapshotReady.value = true
-  if (onlyDifferences.value) { query.pageNum = 1; loadStock() }
+  query.pageNum = 1
+  loadStock()
   } finally {
     if (version === latestSnapshotVersion) snapshotLoadingValues.value = false
   }
@@ -231,7 +244,7 @@ async function loadStock() {
   const current = ++version
   loading.value = true
   try {
-    if (!onlyDifferences.value) {
+    if (!isNoonReceived.value || !snapshotReady.value) {
       const res = await listWarehouseStock(route.params.id, { keyword: query.keyword, offset: (query.pageNum - 1) * query.limit, limit: query.limit })
       if (current !== version) return
       rows.value = res.data?.rows || []
@@ -241,15 +254,14 @@ async function loadStock() {
     const all = []
     let count = 0
     do {
-      const res = await listWarehouseStock(route.params.id, { keyword: query.keyword, offset: all.length, limit: 200 })
+      const res = await listWarehouseStock(route.params.id, { keyword: '', offset: all.length, limit: 200 })
       if (current !== version) return
       const batch = res.data?.rows || []
       all.push(...batch)
       count = Number(res.data?.total || 0)
       if (!batch.length) break
     } while (all.length < count)
-    allStockRows.value = all.filter(row =>
-      Number(row.qtyAvailable) !== (snapshotQuantities.value.get(row.skuCode) ?? 0))
+    allStockRows.value = buildInventoryRows(all, snapshotItems.value, query.keyword, onlyDifferences.value)
     total.value = allStockRows.value.length
     rows.value = allStockRows.value.slice((query.pageNum - 1) * query.limit, query.pageNum * query.limit)
   } finally { if (current === version) loading.value = false }
@@ -272,6 +284,7 @@ watch(() => route.params.id, async id => {
   availableRuns.value = []
   selectedRunId.value = null
   snapshotQuantities.value = new Map()
+  snapshotItems.value = new Map()
   book.value = null
   comparing.value = false
   ++compareVersion
