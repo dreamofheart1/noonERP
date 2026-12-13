@@ -28,6 +28,7 @@ public class PurchasingAudit
     static final String ACTION_INSERT = "INSERT";
     static final String ACTION_UPDATE = "UPDATE";
     static final String ACTION_STATUS = "STATUS";
+    static final String ACTION_DELETE = "DELETE";
     static final String ACTION_RECEIVE = "RECEIVE";
 
     /** 业务时刻统一 UTC+8（与项目口径一致），落 DATETIME(3)。 */

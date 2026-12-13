@@ -89,14 +89,14 @@ CREATE TABLE IF NOT EXISTS noon_m3_audit_log (
   id            BIGINT AUTO_INCREMENT PRIMARY KEY,
   entity_type   VARCHAR(32)  NOT NULL COMMENT 'SUPPLIER / QUOTATION / PUR_ORDER / RECEIPT',
   entity_id     BIGINT       NOT NULL,
-  action        VARCHAR(16)  NOT NULL COMMENT 'INSERT / UPDATE / STATUS / RECEIVE',
+  action        VARCHAR(16)  NOT NULL COMMENT 'INSERT / UPDATE / STATUS / RECEIVE / DELETE',
   operator_id   BIGINT       COMMENT '若依 user_id；无法取到登录人时为 NULL',
   operator_name VARCHAR(64)  COMMENT '登录名；取不到时 UNKNOWN',
   before_json   JSON         COMMENT '变更前行快照；新增为 NULL',
   after_json    JSON         COMMENT '变更后行快照；含 DB 生成列',
   changed_at    DATETIME(3)  NOT NULL COMMENT '业务时刻（UTC+8），应用显式传',
   KEY idx_m3_entity (entity_type, entity_id, changed_at),
-  CONSTRAINT chk_m3_audit_action CHECK (action IN ('INSERT','UPDATE','STATUS','RECEIVE'))
+  CONSTRAINT chk_m3_audit_action CHECK (action IN ('INSERT','UPDATE','STATUS','RECEIVE','DELETE'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='M3 供应商与采购变更审计（append-only）';
 
 -- -----------------------------------------------------------------------------

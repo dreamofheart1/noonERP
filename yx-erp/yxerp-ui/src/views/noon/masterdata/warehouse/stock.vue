@@ -1,7 +1,6 @@
 <template>
   <div class="app-container">
-    <el-button icon="ArrowLeft" @click="comparing ? comparing = false : router.push('/noon-masterdata/warehouse')">{{ comparing ? '返回仓库库存' : '返回仓库管理' }}</el-button>
-    <template v-if="!comparing">
+    <el-button icon="ArrowLeft" @click="router.push('/noon-masterdata/warehouse')">返回仓库管理</el-button>
     <el-descriptions v-if="warehouse" :column="3" border class="warehouse-info">
       <el-descriptions-item label="仓库名称">{{ warehouse.warehouseName || '—' }}</el-descriptions-item>
       <el-descriptions-item label="仓库编码">{{ warehouse.warehouseCode }}</el-descriptions-item>
@@ -13,13 +12,12 @@
         <el-option v-for="run in availableRuns" :key="run.id" :value="run.id" :label="String(run.captured_at).slice(0, 10)" />
       </el-select>
     </div>
-    <el-alert title="下方是系统当前库存：建账后，已处理的入仓和销售会更新这里的数量。它不是 Noon 平台实时库存。" type="info" :closable="false" show-icon class="warehouse-info" />
+    <el-alert title="这里显示系统库存；拉取或确认新数据后，可手动更新库存。" type="info" :closable="false" show-icon class="warehouse-info" />
     <div v-if="book" class="warehouse-info">
       <el-button type="primary" :loading="updatingStock === 'update'" :disabled="!!updatingStock" v-hasPermi="['noon:masterdata:warehouse:save']" @click="updateStock">更新库存</el-button>
       <el-button :loading="updatingStock === 'recalculate'" :disabled="!!updatingStock" v-hasPermi="['noon:masterdata:warehouse:save']" @click="recalculateStock">从头重新计算</el-button>
       <span style="margin-left:12px">上次计算：{{ book.calculated_at || '—' }}</span>
     </div>
-    <el-button v-if="warehouse && (book || warehouse.warehouseName?.includes('Noon'))" type="primary" icon="DataAnalysis" @click="openComparison" v-hasPermi="['noon:masterdata:sku:list']">库存对账</el-button>
     <div v-if="openingSources.length" class="warehouse-info">
       <strong>已确认的期初来源</strong>
       <el-table :data="openingSources" border>
@@ -49,29 +47,6 @@
       </el-table-column>
     </el-table>
     <pagination v-show="total > 0" :total="total" v-model:page="query.pageNum" v-model:limit="query.limit" @update:limit="query.pageNum = 1" @pagination="loadStock" />
-    </template>
-    <template v-else>
-      <el-alert type="info" :closable="false" show-icon title="对比系统当前 Noon 实收仓库存与所选平台快照；两者时间可能不同，差异不代表丢货，不会修改库存。" class="warehouse-info" />
-      <el-form :inline="true">
-        <el-form-item label="站点">{{ warehouse?.siteCode }}</el-form-item>
-        <el-form-item label="库存快照"><el-select v-model="compareRun" placeholder="请选择快照" style="width:240px" @change="comparePage = 1; loadComparison()"><el-option v-for="run in compareRuns" :key="run.id" :label="run.captured_at" :value="run.id" /></el-select></el-form-item>
-        <el-form-item><el-button icon="Refresh" @click="loadComparison">刷新</el-button></el-form-item>
-      </el-form>
-      <el-alert v-if="!compareRuns.length" type="warning" :closable="false" title="没有可用的库存快照，请先拉取平台库存。" />
-      <el-alert v-if="compareRunsTruncated" type="warning" :closable="false" title="仅列出最近 200 天的快照。" />
-      <el-alert type="info" :closable="false" title="差异＝系统当前可用－平台可售：正数表示系统多，负数表示平台多；红色表示有差异。未匹配快照按平台 0 计算，请核对映射。" />
-      <el-table v-loading="compareLoading" :data="compareRows" border>
-        <el-table-column label="图片" width="95" align="center"><template #default="{row}"><el-image v-if="row.imageUrl" :src="row.imageUrl" :preview-src-list="[row.imageUrl]" preview-teleported fit="contain" style="width:60px;height:60px"><template #error>暂无图片</template></el-image><span v-else>暂无图片</span></template></el-table-column>
-        <el-table-column label="SKU" prop="partnerSku" min-width="160" show-overflow-tooltip />
-        <el-table-column label="商品名称" prop="productName" min-width="150" show-overflow-tooltip />
-        <el-table-column label="Noon SKU" prop="noonSku" min-width="140" show-overflow-tooltip />
-        <el-table-column label="平台可售" prop="officialSaleable" align="center" width="100" />
-        <el-table-column label="系统当前可用" align="center" width="130"><template #default="{row}">{{ row.systemAvailable ?? '待核对' }}</template></el-table-column>
-        <el-table-column label="差异（系统－平台）" align="center" width="160"><template #default="{row}"><span :style="{ color: row.systemAvailable != null && row.systemAvailable !== row.officialSaleable ? '#f56c6c' : '' }">{{ row.systemAvailable == null ? '—' : row.systemAvailable - row.officialSaleable }}</span></template></el-table-column>
-        <el-table-column label="说明" prop="note" min-width="200" show-overflow-tooltip />
-      </el-table>
-      <pagination v-show="compareTotal > 0" :total="compareTotal" v-model:page="comparePage" v-model:limit="compareLimit" @update:limit="comparePage = 1" @pagination="loadComparison" />
-    </template>
     <el-dialog v-model="snapshotVisible" title="库存快照详情" width="85%" destroy-on-close>
       <el-alert v-if="selectedSnapshot" type="info" :closable="false" :title="`${warehouse.siteCode} 站点快照 · 拉取时间：${selectedSnapshot.snapshotAt}`" style="margin-bottom:12px" />
       <el-table v-loading="snapshotLoading" :data="snapshotRows" border>
@@ -90,7 +65,7 @@
 import { useRoute, useRouter } from 'vue-router'
 import { bookApi, getWarehouse } from '@/api/noon/masterdata/warehouse'
 import { listWarehouseStock, listWarehouseOpeningSources } from '@/api/noon/inventory/ledger'
-import { listFbnRunItems, listFbnRuns, listFbnCompare } from '@/api/noon/sellerlab'
+import { listFbnRunItems, listFbnRuns } from '@/api/noon/sellerlab'
 import { buildInventoryRows } from './inventoryDifferences'
 const route = useRoute()
 const router = useRouter()
@@ -188,38 +163,6 @@ async function loadSelectedSnapshot() {
 const isNoonReceived = computed(() => !!book.value || Boolean(warehouse.value?.warehouseName?.includes('Noon实收')))
 const rows = ref([])
 const openingSources = ref([])
-const comparing = ref(false), compareRuns = ref([]), compareRun = ref(null), compareRows = ref([]), compareLoading = ref(false), compareRunsTruncated = ref(false)
-const comparePage = ref(1), compareLimit = ref(20), compareTotal = ref(0)
-let compareVersion = 0
-async function openComparison() {
-  comparing.value = true
-  compareRuns.value = []; compareRows.value = []; compareRun.value = null
-  const res = await listFbnRuns({ siteCode: warehouse.value.siteCode, offset: 0, limit: 200 })
-  compareRuns.value = res.data?.rows || []
-  compareRunsTruncated.value = Number(res.data?.total || 0) > compareRuns.value.length
-  if (compareRuns.value.length) { compareRun.value = compareRuns.value[0].id; comparePage.value = 1; await loadComparison() }
-}
-async function loadComparison() {
-  if (!compareRun.value) return
-  const current = ++compareVersion, siteCode = warehouse.value.siteCode, runId = compareRun.value
-  compareLoading.value = true
-  try {
-    if (book.value) {
-      const { data } = await bookApi.compare(book.value.book_id, runId)
-      if (current !== compareVersion) return
-      const offset = (comparePage.value - 1) * compareLimit.value
-      compareTotal.value = data.rows.length
-      compareRows.value = data.rows.slice(offset, offset + compareLimit.value).map(row => ({
-        partnerSku: row.sku, systemAvailable: row.quantity, officialSaleable: row.platform,
-        note: row.matched ? '' : '快照未匹配'
-      }))
-      return
-    }
-    const res = await listFbnCompare({ siteCode, runId, offset: (comparePage.value - 1) * compareLimit.value, limit: compareLimit.value })
-    if (current !== compareVersion) return
-    compareRows.value = res.data?.rows || []; compareTotal.value = Number(res.data?.total || 0)
-  } finally { if (current === compareVersion) compareLoading.value = false }
-}
 const snapshotVisible = ref(false), selectedSnapshot = ref(null), snapshotRows = ref([]), snapshotLoading = ref(false)
 const snapshotPage = ref(1), snapshotLimit = ref(20), snapshotTotal = ref(0)
 let snapshotVersion = 0
@@ -286,8 +229,6 @@ watch(() => route.params.id, async id => {
   snapshotQuantities.value = new Map()
   snapshotItems.value = new Map()
   book.value = null
-  comparing.value = false
-  ++compareVersion
   rows.value = []
   openingSources.value = []
   snapshotVisible.value = false

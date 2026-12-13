@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS noon_inventory_book (
   KEY idx_inventory_book_site_status (site_code, status),
   CONSTRAINT fk_inventory_book_warehouse FOREIGN KEY (warehouse_id) REFERENCES md_warehouse(id),
   CONSTRAINT chk_inventory_book_opening CHECK ((opening_mode = 'ZERO' AND opening_snapshot_id IS NULL) OR (opening_mode = 'SNAPSHOT' AND opening_snapshot_id IS NOT NULL))
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Noon 实收仓初始化及计算配置';
 
 -- 一个来源事件在一个账本最多处理一次，不同账本各自独立处理。
 CREATE TABLE IF NOT EXISTS noon_inventory_book_event (
@@ -32,4 +32,4 @@ CREATE TABLE IF NOT EXISTS noon_inventory_book_event (
   applied_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   PRIMARY KEY (book_id, source_type, source_id),
   CONSTRAINT fk_inventory_book_event_book FOREIGN KEY (book_id) REFERENCES noon_inventory_book(book_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Noon 实收仓已计算的库存增减明细';

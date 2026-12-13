@@ -267,15 +267,6 @@ public class NoonSellerLabSyncService
         return jdbc.queryForList("SELECT DISTINCT status FROM noon_sales_item WHERE site_code=? AND status IS NOT NULL AND status<>'' ORDER BY status", String.class, site);
     }
 
-    /** 退货证据待核列表：PENDING/INSUFFICIENT 保持待核，不自动加库存。 */
-    public List<Map<String, Object>> listReturnEvidence(String siteCode)
-    {
-        String site = NoonSellerLabClient.requireSite(siteCode);
-        guard.requireSite(site);
-        return jdbc.queryForList("SELECT item_nr,source_return_no,status,evidence_note,synced_at "
-                + "FROM noon_return_evidence WHERE site_code=? ORDER BY synced_at DESC", site);
-    }
-
     private static String ts(java.sql.Timestamp t) { return t == null ? null : t.toString(); }
     private static String decimal(java.math.BigDecimal d) { return d == null ? null : d.toPlainString(); }
 
@@ -334,15 +325,37 @@ public class NoonSellerLabSyncService
     }
 
     public com.yx.noon.masterdata.PageResult<PlatformAsnRow> listAsn(String siteCode, int offset, int limit, String status)
+    { return listAsn(siteCode,offset,limit,status,null); }
+
+    public com.yx.noon.masterdata.PageResult<PlatformAsnRow> listAsn(String siteCode, int offset, int limit, String status, String sku)
     {
         String site = NoonSellerLabClient.requireSite(siteCode);
         guard.requireSite(site);
+        if (offset < 0 || limit < 1 || limit > 200) throw new IllegalArgumentException("分页参数无效");
         boolean filtered=status!=null && !status.isBlank();
         if(filtered && status.length()>128) throw new IllegalArgumentException("状态无效");
-        long total = filtered ? jdbc.queryForObject("SELECT COUNT(*) FROM noon_asn_platform WHERE site_code=? AND status=?", Long.class, site,status)
+        String keyword = sku == null ? "" : sku.trim();
+        if (keyword.length()>128) throw new IllegalArgumentException("SKU 过长");
+        List<Long> matches = new ArrayList<>();
+        if (!keyword.isEmpty()) {
+            String lower = keyword.toLowerCase(java.util.Locale.ROOT);
+            String candidateSql = "SELECT p.id,p.items_json FROM noon_asn_platform p WHERE p.site_code=? "
+                    + (filtered ? "AND p.status=? " : "") + "ORDER BY p.platform_updated_at DESC,p.id DESC";
+            Object[] candidateArgs = filtered ? new Object[]{site,status} : new Object[]{site};
+            jdbc.query(candidateSql, rs -> {
+                if (asnDetailsContainSku(rs.getString("items_json"), lower)) matches.add(rs.getLong("id"));
+            }, candidateArgs);
+        }
+        long total = !keyword.isEmpty() ? matches.size() : filtered ? jdbc.queryForObject("SELECT COUNT(*) FROM noon_asn_platform WHERE site_code=? AND status=?", Long.class, site,status)
                 : jdbc.queryForObject("SELECT COUNT(*) FROM noon_asn_platform WHERE site_code=?", Long.class, site);
+        if (!keyword.isEmpty() && offset >= matches.size()) return new com.yx.noon.masterdata.PageResult<>(List.of(), total);
         String where=filtered ? "WHERE p.site_code=? AND p.status=? " : "WHERE p.site_code=? ";
-        Object[] args=filtered ? new Object[]{site,status,limit,offset} : new Object[]{site,limit,offset};
+        var args=new ArrayList<Object>(); args.add(site); if(filtered) args.add(status);
+        if (!keyword.isEmpty()) {
+            var page=matches.subList(offset, Math.min(matches.size(), offset + limit));
+            where += "AND p.id IN (" + String.join(",", java.util.Collections.nCopies(page.size(), "?")) + ") ";
+            args.addAll(page); args.add(limit); args.add(0);
+        } else { args.add(limit); args.add(offset); }
         List<PlatformAsnRow> rows = jdbc.query(
                 "SELECT p.platform_asn_nr,p.status,p.dst_warehouse_code,p.expected_qty,p.qty_received,p.qty_putaway,p.platform_updated_at, "
                         + "p.items_json,f.shipment_no AS first_leg_no,a.asn_no AS erp_asn_no,c.confirmed_rows "
@@ -354,8 +367,23 @@ public class NoonSellerLabSyncService
                         rs.getString("dst_warehouse_code"), integer(rs.getObject("expected_qty")),
                         integer(rs.getObject("qty_received")), integer(rs.getObject("qty_putaway")),
                         ts(rs.getTimestamp("platform_updated_at")), null,rs.getString("first_leg_no"),rs.getString("erp_asn_no"),hasFetchedAsnDetails(rs.getString("items_json")),confirmedQuantity(rs.getString("confirmed_rows")),normalReceivedQuantity(rs.getString("items_json"))),
-                args);
+                args.toArray());
         return new com.yx.noon.masterdata.PageResult<>(rows, total);
+    }
+
+    private static boolean asnDetailsContainSku(String raw, String keyword) {
+        if (raw == null || raw.isBlank()) return false;
+        try {
+            var doc = ASN_JSON.readTree(raw);
+            for (String name : List.of("declared", "received")) {
+                var lines = doc.path(name);
+                if (!lines.isArray()) continue;
+                for (var line : lines)
+                    for (String field : List.of("partner_sku", "sku"))
+                        if (line.path(field).asText("").toLowerCase(java.util.Locale.ROOT).contains(keyword)) return true;
+            }
+        } catch (com.fasterxml.jackson.core.JsonProcessingException ignored) { }
+        return false;
     }
 
     private static Integer integer(Object v) { return v == null ? null : ((Number) v).intValue(); }

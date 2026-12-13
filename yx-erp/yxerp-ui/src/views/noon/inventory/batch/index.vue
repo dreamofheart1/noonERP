@@ -7,7 +7,7 @@
 -->
 <template>
   <div class="app-container">
-  <el-alert :title="`当前站点：${siteLabel} · FIFO 批次按 received_at/batch_id 出库；COGS 唯一来源 inv_batch_consumption`" type="info" :closable="false" show-icon style="margin-bottom: 12px" />
+  <el-alert :title="`当前站点：${siteLabel} · 批次按入库先后顺序出库，本页仅供查看`" type="info" :closable="false" show-icon style="margin-bottom: 12px" />
 
     <el-form :model="queryParams" ref="queryRef" :inline="true" v-show="showSearch" label-width="80px">
       <el-form-item label="站点">

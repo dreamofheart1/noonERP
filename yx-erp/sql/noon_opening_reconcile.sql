@@ -51,35 +51,3 @@ CREATE TABLE IF NOT EXISTS noon_sales_link (
   UNIQUE KEY uk_sales_link (site_code, item_nr),
   KEY idx_sales_link_order (sal_order_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Noon销售明细与ERP正式订单的可追溯映射';
-
--- 退货证据待核：缺平台重新入仓且可售证据的记录，不自动加库存
-CREATE TABLE IF NOT EXISTS noon_return_evidence (
-  id BIGINT AUTO_INCREMENT PRIMARY KEY,
-  site_code VARCHAR(8) NOT NULL,
-  item_nr VARCHAR(128),
-  source_return_no VARCHAR(128),
-  status VARCHAR(32) NOT NULL DEFAULT 'PENDING' COMMENT 'PENDING/VERIFIED/INSUFFICIENT',
-  evidence_note VARCHAR(512),
-  synced_at DATETIME(3) NOT NULL,
-  UNIQUE KEY uk_return_evidence (site_code, source_return_no),
-  KEY idx_return_item (site_code, item_nr)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='退货恢复可售前的证据闸门（PENDING 不加库存）';
-
--- 对账快照：每次简单对账留痕，可追溯
-CREATE TABLE IF NOT EXISTS noon_reconcile_snapshot (
-  id BIGINT AUTO_INCREMENT PRIMARY KEY,
-  site_code VARCHAR(8) NOT NULL,
-  partner_sku VARCHAR(128),
-  sku_id BIGINT,
-  noon_saleable INT,
-  noon_non_saleable INT,
-  erp_saleable INT,
-  erp_non_saleable INT,
-  diff_saleable INT,
-  compare_status VARCHAR(24) NOT NULL COMMENT 'COMPARABLE/INCOMPARABLE/UNMATCHED',
-  noon_snapshot_at DATETIME(3),
-  erp_snapshot_at DATETIME(3) NOT NULL,
-  source VARCHAR(32) NOT NULL DEFAULT 'NOON_SELLERLAB',
-  UNIQUE KEY uk_reconcile (site_code, partner_sku, noon_snapshot_at, erp_snapshot_at),
-  KEY idx_reconcile_site (site_code, erp_snapshot_at)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Noon与ERP库存简单对账快照';

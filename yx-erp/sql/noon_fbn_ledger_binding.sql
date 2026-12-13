@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS noon_fbn_ledger_binding (
   UNIQUE KEY uk_fbn_system_warehouse (system_warehouse_id),
   UNIQUE KEY uk_fbn_noon_warehouse (noon_warehouse_id),
   CONSTRAINT chk_fbn_distinct_warehouses CHECK (system_warehouse_id <> noon_warehouse_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='平台 FBN 库存与系统仓库账本关联';
 
 -- 平台实收入账与系统 ASN 收货使用独立的幂等键和库存流水。
 CREATE TABLE IF NOT EXISTS noon_fbn_receipt_posting (
@@ -23,4 +23,4 @@ CREATE TABLE IF NOT EXISTS noon_fbn_receipt_posting (
   created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   PRIMARY KEY (platform_asn_id),
   KEY idx_noon_receipt_site (site_code, warehouse_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='平台 ASN 实收入账记录';

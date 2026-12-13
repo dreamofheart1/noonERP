@@ -13,4 +13,4 @@ CREATE TABLE IF NOT EXISTS noon_asn_receipt_review (
   decision_json JSON NULL,
   UNIQUE KEY uk_asn_receipt_review_platform (platform_asn_id),
   KEY idx_asn_receipt_review_site_status (site_code,status,updated_at)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='平台 ASN 收货待核记录';

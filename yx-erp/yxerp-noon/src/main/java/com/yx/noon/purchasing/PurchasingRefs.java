@@ -18,7 +18,7 @@ final class PurchasingRefs
     static void requireActiveSupplierIfPresent(JdbcTemplate jdbc, Long supplierId)
     {
         if (supplierId == null) return;
-        List<String> status = jdbc.query("SELECT status FROM md_supplier WHERE id=?",
+        List<String> status = jdbc.query("SELECT status FROM md_supplier WHERE id=? FOR UPDATE",
                 (rs, i) -> rs.getString("status"), supplierId);
         if (status.isEmpty()) throw new IllegalArgumentException("供应商不存在: id=" + supplierId);
         if (!"ACTIVE".equals(status.get(0)))

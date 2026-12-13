@@ -7,8 +7,8 @@
 -->
 <template>
   <div class="app-container">
-  <el-alert :title="`当前站点：${siteLabel} · 四态台账（可用 / 在途 / 锁定 / 不可售）由单据过账生成，本页只读；库存推送（绝对值 set）未接入`" type="info" :closable="false" show-icon style="margin-bottom: 12px" />
-  <el-alert title="本页为系统内部库存台账，来源于采购收货/入库/ASN 过账；与 Noon 官方平台的实时库存是两个口径，不代表平台当前可售量。FBN 官方仓在此仅为系统内部记录，不代表平台已建仓/已预约。" type="warning" :closable="false" show-icon style="margin-bottom: 12px" />
+  <el-alert :title="`当前站点：${siteLabel} · 库存由业务单据更新，本页仅供查看`" type="info" :closable="false" show-icon style="margin-bottom: 12px" />
+  <el-alert title="本页显示系统库存，不代表 Noon 平台当前库存。" type="warning" :closable="false" show-icon style="margin-bottom: 12px" />
 
     <el-form :model="queryParams" ref="queryRef" :inline="true" v-show="showSearch" label-width="90px">
       <el-form-item label="站点">

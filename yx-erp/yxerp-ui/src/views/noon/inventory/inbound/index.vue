@@ -1,8 +1,5 @@
 <template>
   <div class="app-container">
-    <el-alert
-      title="M4 隔离演示数据：入库确认后生成 FIFO 批次并更新四态台账；成本只含采购价、不摊头程。调拨/ASN/盘点属后续模块。"
-      type="warning" :closable="false" show-icon style="margin-bottom: 12px" />
     <el-form :model="queryParams" ref="queryRef" :inline="true" v-show="showSearch" label-width="86px">
       <el-form-item label="站点">
         <el-tag type="info" effect="plain">{{ siteLabel }}（顶栏切换）</el-tag>

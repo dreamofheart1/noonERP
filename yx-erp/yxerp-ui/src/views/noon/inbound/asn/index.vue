@@ -1,6 +1,6 @@
 <template>
   <div class="app-container">
-  <el-alert :title="`当前站点：${siteLabel} · ASN：DRAFT → SEALED → RECEIVED（子批次 SEALED 后为 IN_TRANSIT）；仅 DRAFT 可封单、仅 SEALED 可收货；Slot 预约未实现`" type="info" :closable="false" show-icon style="margin-bottom: 12px" />
+  <el-alert :title="`当前站点：${siteLabel} · 草稿可封单发运，发运后可登记收货；平台预约需另行操作`" type="info" :closable="false" show-icon style="margin-bottom: 12px" />
   <el-alert title="采购 → 头程运输 → ASN 送仓。ASN 草稿会占用数量，取消草稿可释放占用；系统单不代表已在 Noon 建单。" type="warning" :closable="false" show-icon style="margin-bottom: 12px" />
 
     <el-form :model="queryParams" ref="queryFormRef" size="small" :inline="true" v-show="showSearch">

@@ -1,6 +1,6 @@
 <template>
   <div class="app-container">
-  <el-alert :title="`当前站点：${siteLabel} · 盘点 DRAFT → APPLIED（应用后不可撤销）；账面量按应用时实时库存重算；物理处置未实现`" type="info" :closable="false" show-icon style="margin-bottom: 12px" />
+  <el-alert :title="`当前站点：${siteLabel} · 应用盘点后不可撤销，账面数量以应用时的库存为准`" type="info" :closable="false" show-icon style="margin-bottom: 12px" />
 
     <!-- 查询区：沿用若依代码生成器 inv_stocktake 骨架 -->
     <el-form :model="queryParams" ref="queryRef" :inline="true" v-show="showSearch" label-width="82px">

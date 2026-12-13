@@ -1,7 +1,13 @@
 <template>
   <div class="app-container">
     <el-alert title="Noon 退仓和销毁记录。明细用于核对，拉取不会修改库存。" type="info" :closable="false" />
-    <el-form inline style="margin-top: 16px">
+    <div class="conditions"><div class="conditions-title">从 Noon 拉取</div>
+      <el-form inline><el-form-item label="站点"><el-select v-model="syncSite" style="width:100px" :disabled="syncing"><el-option label="AE" value="AE" /><el-option label="SA" value="SA" /></el-select></el-form-item>
+        <el-form-item><el-button type="warning" :loading="syncing" v-hasPermi="['noon:masterdata:sku:save']" @click="sync">从 Noon 拉取</el-button></el-form-item>
+      </el-form>
+    </div>
+    <div class="conditions"><div class="conditions-title">查询退仓记录</div>
+    <el-form inline>
       <el-form-item label="站点">
         <el-select v-model="site" style="width: 100px" @change="onSiteChange">
           <el-option label="AE" value="AE" />
@@ -17,8 +23,8 @@
         </el-select>
       </el-form-item>
       <el-form-item><el-button type="primary" @click="load">查询</el-button><el-button @click="resetFilters">重置</el-button></el-form-item>
-      <el-form-item><el-button type="warning" :loading="syncing" v-hasPermi="['noon:masterdata:sku:save']" @click="sync">从 Noon 拉取</el-button></el-form-item>
     </el-form>
+    </div>
     <div class="rtv-count">
       当前站点共 {{ rows.length }} 条，筛选后显示 {{ filteredRows.length }} 条
       <span v-if="keyword.trim() && missingDetailsCount">；{{ missingDetailsCount }} 条未获取商品明细，无法按 SKU 匹配</span>
@@ -93,7 +99,7 @@
 <script setup name="NoonRtvReturns">
 import request from '@/utils/request'
 const { proxy } = getCurrentInstance()
-const site = ref('AE'), rows = ref([]), loading = ref(false), syncing = ref(false), keyword = ref(''), shipmentStatus = ref('')
+const site = ref('AE'), syncSite = ref('AE'), rows = ref([]), loading = ref(false), syncing = ref(false), keyword = ref(''), shipmentStatus = ref('')
 function statusLabel(status) {
   return { created: '已创建', shipment_delivered: '已送达' }[status] || status || '—'
 }
@@ -159,7 +165,7 @@ async function load() {
   }
 }
 async function sync() {
-  const selected = site.value
+  const selected = syncSite.value
   syncing.value = true
   try {
     const result = await request({ url: '/noon/sellerlab/rtv/sync', method: 'post', params: { siteCode: selected }, timeout: 600000 })
@@ -174,6 +180,8 @@ load()
 
 <style scoped>
 .rtv-count { margin: 0 0 12px; color: #606266; }
+.conditions { margin: 12px 0; padding: 12px 14px 0; border: 1px solid #e4e7ed; border-radius: 4px; }
+.conditions-title { font-weight: 600; margin-bottom: 12px; }
 .rtv-product { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
 .rtv-image { width: 44px; height: 44px; flex: 0 0 44px; font-size: 11px; display: flex; align-items: center; justify-content: center; }
 </style>

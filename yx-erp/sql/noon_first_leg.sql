@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS log_first_leg (
   shipped_at DATETIME(3) NULL,
   arrived_at DATETIME(3) NULL,
   KEY idx_first_leg_site (site_code, id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='头程运输单';
 CREATE TABLE IF NOT EXISTS log_first_leg_po (
   first_leg_id BIGINT NOT NULL,
   po_id BIGINT NOT NULL,
@@ -22,4 +22,4 @@ CREATE TABLE IF NOT EXISTS log_first_leg_po (
   UNIQUE KEY uk_first_leg_po (po_id),
   CONSTRAINT fk_first_leg_po_head FOREIGN KEY (first_leg_id) REFERENCES log_first_leg(id),
   CONSTRAINT fk_first_leg_po_order FOREIGN KEY (po_id) REFERENCES pur_order(id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='头程运输单与采购单关联';

@@ -85,6 +85,19 @@ class PurchasingServiceTest
     // ------------------------------------------------------------ 供应商（4.1）
 
     @Test
+    void supplierDeletionRequiresNoPurchaseOrdersAndKeepsAudit() {
+        login(1L);
+        long free = supplierService.save(new SupplierInput("DELETE-1", "Temporary", null, "ACTIVE"));
+        long used = supplierService.save(new SupplierInput("DELETE-2", "Used", null, "ACTIVE"));
+        jdbc.update("insert into pur_order(order_no,supplier_id,site_code) values('PO-USED',?,'AE')", used);
+        assertThrows(IllegalArgumentException.class, () -> supplierService.delete(used));
+        supplierService.delete(free);
+        assertEquals(0, jdbc.queryForObject("select count(*) from md_supplier where id=?", Integer.class, free));
+        assertEquals(1, jdbc.queryForObject("select count(*) from noon_m3_audit_log where entity_type='SUPPLIER' and entity_id=? and action='DELETE'", Integer.class, free));
+        assertEquals(1, jdbc.queryForObject("select count(*) from md_supplier where id=?", Integer.class, used));
+    }
+
+    @Test
     void supplierFiltersPagingUniquenessAndPermissions()
     {
         login(1L);

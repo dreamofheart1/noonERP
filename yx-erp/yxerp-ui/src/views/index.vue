@@ -1,22 +1,12 @@
 <template>
   <div class="app-container noon-home">
-    <!-- 模拟边界 / 数据口径提示 -->
-    <el-alert class="scope-alert" type="info" :closable="false" show-icon>
-      <template #title>隔离演示 · 数据口径说明</template>
-      <template #default>
-        本站为隔离演示环境，不连接生产、不改动平台数据。下方「关键指标」中的单据数量为
-        真实 list 接口返回的 total（随站点上下文收敛）；销售额、毛利、AI 复核、账单争议等
-        统计类指标因统计/财务/AI 接口尚未接入，统一以「—」显示并标注状态，不使用原型模拟值。
-      </template>
-    </el-alert>
-
     <!-- 欢迎 / 站点上下文 -->
     <el-card class="welcome-card" shadow="never">
       <div class="welcome-main">
         <div>
           <div class="welcome-title">你好，{{ displayName }}，欢迎回到 Noon ERP 工作台</div>
           <div class="welcome-sub">
-            一个店铺 · UAE / KSA 双站点 · FBN 单履约模式。跨站点统计口径需在统计接口接入后统一归一。
+            查看当前站点的采购和库存相关信息。
           </div>
         </div>
         <div class="welcome-meta">
@@ -52,26 +42,12 @@
       </el-col>
     </el-row>
 
-    <!-- 关键指标：未实现/待接入 -->
-    <el-row :gutter="16" class="kpi-row kpi-pending-row">
-      <el-col v-for="k in pendingKpis" :key="k.label" :xs="12" :sm="12" :md="6">
-        <el-card class="kpi-card kpi-pending" shadow="never">
-          <div class="kpi-label">{{ k.label }}</div>
-          <div class="kpi-value kpi-value-muted">—</div>
-          <div class="kpi-source">{{ k.note }}</div>
-          <div class="kpi-foot">
-            <el-tag size="small" type="info" effect="plain">{{ k.tag }}</el-tag>
-          </div>
-        </el-card>
-      </el-col>
-    </el-row>
-
-    <!-- 七环节业务闭环 -->
+    <!-- 常用业务入口 -->
     <el-card class="flow-card" shadow="never">
       <template #header>
         <div class="card-header">
-          <span class="section-title">七环节业务闭环</span>
-          <span class="section-sub">仅已实现环节可点击进入 · 灰态为规划中</span>
+          <span class="section-title">常用业务入口</span>
+          <span class="section-sub">点击进入对应页面</span>
         </div>
       </template>
       <el-row :gutter="12">
@@ -91,60 +67,30 @@
           </div>
         </el-col>
       </el-row>
-      <div class="flow-note">
-        闭环说明：补货建议人工确认后转采购单并回写 source_ref_no，闭环回到采购环节；
-        当前利润计算、补货建议及财务/报表/集成模块尚未实现，故对应入口保持灰态，不提供可点击的模拟流程。
-      </div>
-      <div class="planned-modules">
-        <span>后续规划模块：</span>
-        <el-tag v-for="m in plannedModules" :key="m" size="small" type="info" effect="plain">{{ m }}</el-tag>
-      </div>
     </el-card>
 
-    <!-- 待办/告警 与 最近操作提示 -->
-    <el-row :gutter="16" class="bottom-row">
-      <el-col :xs="24" :md="12">
-        <el-card class="info-card" shadow="never">
-          <template #header>
-            <div class="card-header">
-              <span class="section-title">待办与告警</span>
-              <span class="section-sub">实时告警源未接入</span>
-            </div>
-          </template>
-          <el-alert
-            type="warning"
-            :closable="false"
-            show-icon
-            title="暂无真实告警数据"
-            description="告警需对接同步任务、账单、AI 复核等模块；为避免把原型模拟值当作真实业务，此处不展示示例数字。"
-          />
-          <ul class="plain-list">
-            <li v-for="item in todoItems" :key="item">
-              <span>{{ item }}</span>
-              <el-tag size="small" type="info" effect="plain">未实现</el-tag>
-            </li>
-          </ul>
-        </el-card>
-      </el-col>
-      <el-col :xs="24" :md="12">
-        <el-card class="info-card" shadow="never">
-          <template #header>
-            <div class="card-header">
-              <span class="section-title">最近操作提示</span>
-              <span class="section-sub">审计 / 同步留痕未接入</span>
-            </div>
-          </template>
-          <el-empty description="操作与同步留痕接口尚未接入" :image-size="64" />
-          <div class="empty-tip">
-            导入批次、同步任务等操作记录请到对应业务模块查看；本工作台不展示原型的模拟导入记录。
+    <el-card class="planned-card" shadow="never">
+      <template #header>
+        <div class="card-header">
+          <span class="section-title">后续规划</span>
+        </div>
+      </template>
+      <el-row :gutter="16">
+        <el-col :xs="24" :sm="12">
+          <div class="planned-item">
+            <div class="planned-title">财务与利润 <el-tag size="small" type="info" effect="plain">未实现</el-tag></div>
+            <div class="planned-desc">销售额、费用、利润与账单核对</div>
           </div>
-        </el-card>
-      </el-col>
-    </el-row>
+        </el-col>
+        <el-col :xs="24" :sm="12">
+          <div class="planned-item">
+            <div class="planned-title">AI 辅助分析 <el-tag size="small" type="info" effect="plain">未实现</el-tag></div>
+            <div class="planned-desc">智能分析与待复核建议</div>
+          </div>
+        </el-col>
+      </el-row>
+    </el-card>
 
-    <div class="footer-note">
-      Noon ERP 隔离演示 · 仅使用真实业务接口数据，未实现功能已明确标注 · 不连接生产环境
-    </div>
   </div>
 </template>
 
@@ -176,13 +122,6 @@ const countKpis = reactive([
   { key: 'purchase', label: '采购单', unit: '单', perm: 'noon:purchasing:order:list', source: '来源：采购单 list 接口 total', path: '/noon-purchasing/order', value: null, noPerm: false, failed: false },
   { key: 'supplier', label: '供应商', unit: '家', perm: 'noon:purchasing:supplier:list', source: '来源：供应商 list 接口 total', path: '/noon-purchasing/supplier', value: null, noPerm: false, failed: false }
 ])
-
-const pendingKpis = [
-  { label: '本周销售额（CNY 归一）', note: '需汇率归一与统计汇总接口', tag: '待接入统计接口' },
-  { label: 'L1 贡献毛利', note: '需利润引擎与费用池汇总接口', tag: '待接入统计接口' },
-  { label: 'AI 待复核建议', note: 'AI 复核模块尚未实现', tag: '未实现' },
-  { label: '账单争议 ≤3 天', note: '财务账单模块尚未实现', tag: '未实现' }
-]
 
 const listApis = {
   purchase: listOrder,
@@ -229,16 +168,13 @@ function go(path) {
 
 // 业务闭环：仅指向已注册的、真实存在的路由；未实现环节不跳转
 const flowSteps = [
-  { name: '主数据 / 映射', desc: 'SKU · 供应商 · 站点映射', path: '/noon-masterdata/partner-sku' },
+  { name: '商品映射', desc: 'Partner SKU 映射', path: '/noon-masterdata/partner-sku' },
   { name: '采购', desc: '采购单管理', path: '/noon-purchasing/order' },
-  { name: 'FIFO 批次', desc: '批次成本与台账', path: '/noon-inventory/batch' },
-  { name: 'ASN 入 FBN', desc: '入仓与收货', path: '/noon-logistics/asn' },
-  { name: '销售明细', desc: 'Noon Sales 官方明细', path: '/noon-official/sales-list' },
-  { name: 'SKU 利润 L1+L2', desc: '利润计算与重算', path: '', tag: '未实现' },
-  { name: '补货建议', desc: '销量驱动补货', path: '', tag: '规划中' }
+  { name: 'ASN 送仓', desc: '系统 ASN 入仓', path: '/noon-logistics/asn' },
+  { name: '平台 ASN', desc: '平台实收与确认', path: '/noon-official/asn-list' },
+  { name: '销售明细', desc: 'Noon Sales 明细', path: '/noon-official/sales-list' },
+  { name: '库存快照', desc: 'Noon 平台库存', path: '/noon-official/fbn-compare' }
 ]
-const plannedModules = ['财务 / 账单', '报表中心', '平台集成']
-const todoItems = ['账单争议倒计时与差异清单', '同步任务异常（DEAD）', '待补妥投时间订单', 'FBN 库龄 / 批次不足预警']
 
 onMounted(loadCounts)
 watch(() => siteStore.siteCode, loadCounts)
@@ -247,6 +183,13 @@ watch(() => siteStore.siteCode, loadCounts)
 <style scoped lang="scss">
 .noon-home {
   padding: 16px;
+
+  .planned-card {
+    margin-bottom: 16px;
+    .planned-item { padding: 8px 0; }
+    .planned-title { font-size: 14px; font-weight: 600; }
+    .planned-desc { margin-top: 8px; font-size: 12px; color: var(--el-text-color-secondary); }
+  }
 
   .scope-alert {
     margin-bottom: 16px;

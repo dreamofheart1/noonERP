@@ -1,12 +1,18 @@
 <template>
   <div class="app-container">
-    <el-alert type="warning" :closable="false" show-icon>
-      平台 ASN 可核对明细后绑定头程和系统 ASN；绑定不会自动封单、收货或改库存。
-      平台接口按约 3 秒间隔读取，失败或截断不等同于完整数据。
-      取消系统 ASN 草稿时会解除本地关联并释放占用，不会修改 Noon。
-    </el-alert>
+    <el-alert type="info" :closable="false" show-icon title="关联平台 ASN 不会自动封单、收货或修改库存；取消系统 ASN 草稿不会修改 Noon。" />
 
-    <el-form :inline="true" style="margin-top:12px">
+    <div class="asn-conditions">
+      <div class="asn-conditions-title">从 Noon 拉取</div>
+      <el-form :inline="true">
+        <el-form-item label="站点"><el-select v-model="syncSite" style="width:100px"><el-option label="AE" value="AE" /><el-option label="SA" value="SA" /></el-select></el-form-item>
+        <el-form-item label="拉取页数"><el-input-number v-model="maxPages" :min="1" :max="100" style="width:110px" /></el-form-item>
+        <el-form-item><el-button type="warning" icon="RefreshRight" :loading="syncing" @click="handleSync" v-hasPermi="['noon:masterdata:sku:save']">从 Noon 拉取</el-button></el-form-item>
+      </el-form>
+    </div>
+    <div class="asn-conditions">
+      <div class="asn-conditions-title">查询 ASN</div>
+    <el-form :inline="true">
       <el-form-item label="站点">
         <el-select v-model="queryParams.siteCode" style="width:100px" @change="onSiteChange">
           <el-option label="AE" value="AE" />
@@ -14,15 +20,15 @@
         </el-select>
       </el-form-item>
       <el-form-item label="状态"><el-select v-model="queryParams.status" clearable placeholder="全部状态" style="width:160px"><el-option v-for="status in statuses" :key="status" :value="status" :label="statusLabel(status)" /></el-select></el-form-item>
-      <el-form-item label="拉取页数"><el-input-number v-model="maxPages" :min="1" :max="100" style="width:110px" /></el-form-item>
+      <el-form-item label="商品 SKU"><el-input v-model="queryParams.sku" clearable placeholder="Partner SKU 或 Noon SKU" style="width:220px" @keyup.enter="handleQuery" /></el-form-item>
       <el-form-item>
         <el-button type="primary" icon="Search" @click="handleQuery">查询</el-button>
-        <el-button type="warning" icon="RefreshRight" :loading="syncing" @click="handleSync"
-                   v-hasPermi="['noon:masterdata:sku:save']">从Noon拉取</el-button>
         <el-button icon="RefreshRight" :loading="batchFetching" :disabled="!selectedRows.length" @click="fetchSelected" v-hasPermi="['noon:inventory:asn:create']">批量获取明细</el-button>
         <el-button type="primary" plain :loading="batchConfirming" :disabled="!selectedRows.length || batchFetching" v-hasPermi="['noon:inventory:asn:receive']" @click="confirmSelected">批量确认</el-button>
       </el-form-item>
     </el-form>
+    </div>
+    <el-alert v-if="queryParams.sku" title="SKU 查询仅覆盖已获取的申报或收货明细，未获取明细的 ASN 不会出现在结果中。" type="info" :closable="false" show-icon style="margin-bottom:12px" />
     <el-alert v-if="batchMessage" :title="batchMessage" type="info" :closable="false" show-icon style="margin-bottom:12px" />
 
     <el-table v-loading="loading" :data="rows" border @selection-change="selectedRows = $event">
@@ -136,6 +142,7 @@ const rows = ref([])
 const total = ref(0)
 const loading = ref(true)
 const syncing = ref(false)
+const syncSite = ref('AE')
 const selectedRows=ref([]), batchFetching=ref(false), batchMessage=ref('')
 const batchConfirming = ref(false)
 async function confirmSelected() {
@@ -192,7 +199,7 @@ async function fetchSelected() {
  } finally {batchFetching.value=false}
 }
 const maxPages = ref(20)
-const queryParams = ref({ pageNum: 1, limit: 50, siteCode: 'AE', status: '' })
+const queryParams = ref({ pageNum: 1, limit: 50, siteCode: 'AE', status: '', sku: '' })
 const statuses=ref([])
 const statusNames={ASN_STATUS_CANCELED:'已取消', ASN_STATUS_CANCELLED:'已取消', ASN_STATUS_EXPIRED:'已过期', ASN_STATUS_INBOUNDED:'已入仓'}
 function statusLabel(status) { return !status ? '未知状态' : (statusNames[status] || `未知状态（${status}）`) }
@@ -284,13 +291,13 @@ function handleQuery() { queryParams.value.pageNum = 1; getList() }
 function handleSync() {
   proxy.$modal.confirm('将按约3秒间隔只读拉取平台 ASN 列表，不会修改平台数据或库存。是否继续？').then(() => {
     syncing.value = true
-    syncPlatformAsn({ siteCode: queryParams.value.siteCode, maxPages: maxPages.value }).then(res => {
+    const site = syncSite.value
+    syncPlatformAsn({ siteCode: site, maxPages: maxPages.value }).then(res => {
       syncing.value = false
       const r = res.data || {}
       const tail = r.truncated ? '（已达页数上限，可能只同步了部分，可增大拉取页数后继续）' : ''
       proxy.$modal.msgSuccess(`平台${r.platformRows || 0}条，写入${r.writtenRows || 0}条${tail}`)
-      loadStatuses()
-      handleQuery()
+      if (queryParams.value.siteCode === site) { loadStatuses(); getList() }
     }).catch(() => { syncing.value = false })
   }).catch(() => {})
 }
@@ -386,4 +393,6 @@ if (!route.query.asnNr) { getList(); loadStatuses() }
 
 <style scoped>
 .text-muted { color: #909399; font-size: 12px; }
+.asn-conditions { margin-top: 12px; padding: 12px 14px 0; border: 1px solid #e4e7ed; border-radius: 4px; }
+.asn-conditions-title { font-weight: 600; margin-bottom: 12px; }
 </style>

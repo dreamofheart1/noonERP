@@ -11,7 +11,7 @@ import java.util.Set;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
-/** 仅供历史试算：按临时“已送达”口径提取销售事件，不修改库存。 */
+/** 为实收仓库存计算提取已送达销售事件。 */
 @Service
 public class InventoryBookSalesSource {
     public record Issue(String itemNr, String message) {}

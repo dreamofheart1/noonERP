@@ -4,6 +4,7 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -60,6 +61,10 @@ public class SupplierController
         service.setStatus(id, status);
         return AjaxResult.success();
     }
+
+    @PreAuthorize("@ss.hasPermi('noon:purchasing:supplier:status')")
+    @DeleteMapping("/{id}")
+    public AjaxResult delete(@PathVariable long id) { service.delete(id); return AjaxResult.success(); }
 
     @ExceptionHandler(IllegalArgumentException.class)
     public AjaxResult invalidInput(IllegalArgumentException e) { return AjaxResult.error(400, e.getMessage()); }

@@ -1,14 +1,5 @@
 <template>
   <div class="app-container">
-  <el-alert title="全局供应商主数据：本页不随顶栏站点切换过滤（站点为记录属性）；站点级数据权限仍由服务端 SiteAuthGuard 控制。" type="info" :closable="false" show-icon style="margin-bottom: 12px" />
-
-    <el-alert
-      title="M3 隔离演示数据，成本口径只含采购价不含头程费用；收货不生成库存批次。"
-      type="warning"
-      :closable="false"
-      show-icon
-      style="margin-bottom: 12px"
-    />
     <el-form :model="queryParams" ref="queryRef" :inline="true" v-show="showSearch" label-width="100px">
       <el-form-item label="供应商编号" prop="supplierNo">
         <el-input v-model="queryParams.supplierNo" placeholder="请输入供应商编号" clearable style="width:200px" @keyup.enter="handleQuery" />
@@ -45,11 +36,12 @@
           <el-tag :type="scope.row.status === 'ACTIVE' ? 'success' : 'info'">{{ scope.row.status === 'ACTIVE' ? '启用' : '停用' }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" align="center" class-name="small-padding fixed-width" width="180">
+      <el-table-column label="操作" align="center" class-name="small-padding fixed-width" width="230">
         <template #default="scope">
           <el-button link type="primary" icon="Edit" @click="handleUpdate(scope.row)" v-hasPermi="['noon:purchasing:supplier:edit']">修改</el-button>
           <el-button link type="warning" icon="Close" @click="handleStatus(scope.row, 'INACTIVE')" v-if="scope.row.status === 'ACTIVE'" v-hasPermi="['noon:purchasing:supplier:status']">停用</el-button>
           <el-button link type="primary" icon="Check" @click="handleStatus(scope.row, 'ACTIVE')" v-if="scope.row.status === 'INACTIVE'" v-hasPermi="['noon:purchasing:supplier:status']">启用</el-button>
+          <el-button link type="danger" icon="Delete" @click="handleDelete(scope.row)" v-hasPermi="['noon:purchasing:supplier:status']">删除</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -83,7 +75,7 @@
 </template>
 
 <script setup name="SupplierPurchasing">
-import { listSupplier, getSupplier, addSupplier, updateSupplier, changeSupplierStatus } from "@/api/noon/purchasing/supplier"
+import { listSupplier, getSupplier, addSupplier, updateSupplier, changeSupplierStatus, deleteSupplier } from "@/api/noon/purchasing/supplier"
 const { proxy } = getCurrentInstance()
 const supplierList = ref([])
 const open = ref(false)
@@ -147,6 +139,12 @@ function submitForm() {
 }
 function handleStatus(row, status) {
   changeSupplierStatus(row.id, status).then(() => { proxy.$modal.msgSuccess("操作成功"); getList() })
+}
+async function handleDelete(row) {
+  try { await proxy.$modal.confirm(`确认删除供应商“${row.supplierName}”吗？`) } catch { return }
+  await deleteSupplier(row.id)
+  proxy.$modal.msgSuccess('删除成功')
+  getList()
 }
 function handleDisable() { const id = ids.value[0]; if (id) changeSupplierStatus(id, 'INACTIVE').then(() => { proxy.$modal.msgSuccess("已停用"); getList() }) }
 function handleEnable() { const id = ids.value[0]; if (id) changeSupplierStatus(id, 'ACTIVE').then(() => { proxy.$modal.msgSuccess("已启用"); getList() }) }

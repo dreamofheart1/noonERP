@@ -26,3 +26,7 @@ export function updateSupplier(id, data) {
 export function changeSupplierStatus(id, status) {
   return request({ url: BASE + '/' + id + '/status', method: 'post', params: { status } })
 }
+
+export function deleteSupplier(id) {
+  return request({ url: BASE + '/' + id, method: 'delete' })
+}

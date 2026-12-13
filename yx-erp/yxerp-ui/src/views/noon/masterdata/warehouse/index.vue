@@ -1,9 +1,8 @@
 <template>
   <div class="app-container">
   <el-alert :title="`当前站点：${siteLabel} · 仓库绑定站点与履约模式；创建后站点/履约模式不可变`" type="info" :closable="false" show-icon style="margin-bottom: 12px" />
-  <el-alert title="FBN 官方仓在此仅为系统内部记录（warehouse_type=FBN、is_fbn=1），用于采购直发入仓的库存归属；不代表已在 Noon 平台创建仓库或预约入仓。" type="warning" :closable="false" show-icon style="margin-bottom: 12px" />
+  <el-alert title="这里创建的是系统仓库，不会在 Noon 平台创建仓库或预约入仓。" type="warning" :closable="false" show-icon style="margin-bottom: 12px" />
 
-    <InventoryBooks ref="bookDialog" :sites="siteOptions" @changed="getList" />
     <el-form :model="queryParams" ref="queryRef" :inline="true" v-show="showSearch" label-width="110px">
         <el-form-item label="仓库编码" prop="warehouseCode">
           <el-input v-model="queryParams.warehouseCode" placeholder="请输入仓库编码" clearable style="width:200px" @keyup.enter="handleQuery" />
@@ -23,7 +22,6 @@
       </el-form-item>
     </el-form>
     <el-row :gutter="10" class="mb8">
-      <el-col :span="1.5"><el-button plain type="primary" @click="bookDialog.show(queryParams.siteCode)">实收账本</el-button></el-col>
       <el-col :span="1.5"><el-button type="primary" plain icon="Plus" @click="handleAdd" v-hasPermi="['noon:masterdata:warehouse:save']">新增</el-button></el-col>
       <el-col :span="1.5"><el-button type="success" plain icon="Edit" :disabled="single" @click="handleUpdate" v-hasPermi="['noon:masterdata:warehouse:save']">修改</el-button></el-col>
       <el-col :span="1.5"><el-button type="warning" plain icon="Close" :disabled="single" @click="handleDisable" v-hasPermi="['noon:masterdata:warehouse:status']">停用</el-button></el-col>
@@ -76,14 +74,8 @@
         <el-form-item v-if="openingMode === 'snapshot'" label="期初快照">
           <SnapshotPicker v-model="snapshotId" :site="form.siteCode" placeholder="请选择期初快照" />
         </el-form-item>
-        <el-alert :closable="false" type="warning" title="建仓后把已确认实收和已送达销售算入本仓库存。无法匹配的商品列为待核，退货及其他调整暂未自动入账。" />
+        <el-alert :closable="false" type="warning" title="建仓时按已确认实收和已送达销售计算库存；可选择扣除已确认的退仓及销毁。未匹配商品需核对。" />
         <el-form-item><el-checkbox v-model="includeRtv">扣除已确认的退仓和销毁数量</el-checkbox></el-form-item>
-        <el-form-item v-if="openingMode === 'zero'" style="margin-top:16px"><el-button :loading="previewLoading" :disabled="form.siteCode !== 'AE'" @click="previewHistory">试算历史数据</el-button></el-form-item>
-        <div v-if="preview" class="preview-summary">已入仓 ASN {{ preview.asnCount }} 张 · FBN 已送达 {{ preview.salesCount }} 件 · 待核 {{ preview.issues.length }} 项
-          <el-alert type="info" :closable="false" title="仅供核对：按正常实收减去已送达试算，尚未计入退货或其他库存调整，不会创建仓库或修改库存。" />
-          <el-table v-if="preview.issues.length" :data="preview.issues" border max-height="180"><el-table-column label="ASN" prop="asn" width="170" /><el-table-column label="待核内容" prop="message" /></el-table>
-          <el-table :data="preview.rows" border max-height="260"><el-table-column label="SKU" prop="partnerSku" /><el-table-column label="正常实收" prop="received" /><el-table-column label="已送达" prop="delivered" /><el-table-column label="试算数量" prop="estimated" /></el-table>
-        </div>
       </template>
       <template v-else>
       <el-form-item label="仓库编码" prop="warehouseCode">
@@ -139,11 +131,9 @@
 <script setup name="Warehouse">
 import { useRouter } from "vue-router"
 import { useSiteScope } from "@/composables/useSiteScope"
-import InventoryBooks from './InventoryBooks.vue'
 import SnapshotPicker from './SnapshotPicker.vue'
-const bookDialog = ref(), snapshotId = ref(), creating = ref(false), includeRtv = ref(false)
+const snapshotId = ref(), creating = ref(false), includeRtv = ref(false)
 import { bookApi, listWarehouse, getWarehouse, addWarehouse, updateWarehouse, changeWarehouseStatus, deleteWarehouse } from "@/api/noon/masterdata/warehouse"
-import { previewNoonHistory } from "@/api/noon/sellerlab"
 const { proxy } = getCurrentInstance()
 const router = useRouter()
 async function findInventoryBook(row) {
@@ -162,13 +152,7 @@ const ids = ref([])
 const single = ref(true)
 const total = ref(0)
 const title = ref("")
-const createKind=ref('ordinary'), openingMode=ref('zero'), previewLoading=ref(false), preview=ref(null)
-async function previewHistory() {
-  if(form.value.siteCode !== 'AE')return
-  previewLoading.value=true;preview.value=null
-  const site=form.value.siteCode
-  try {const res=await previewNoonHistory(site);if(open.value && form.value.siteCode===site && createKind.value==='noon' && openingMode.value==='zero')preview.value=res.data} finally {previewLoading.value=false}
-}
+const createKind=ref('ordinary'), openingMode=ref('zero')
 const data = reactive({
   form: {},
   queryParams: { pageNum: 1, limit: 10,
@@ -185,7 +169,7 @@ const data = reactive({
   }
 })
 const { queryParams, form, rules } = toRefs(data)
-watch(() => [form.value.siteCode, openingMode.value, createKind.value], () => { preview.value=null; snapshotId.value=null })
+watch(() => [form.value.siteCode, openingMode.value, createKind.value], () => { snapshotId.value=null })
 const { siteFilter, siteLabel, siteOptions } = useSiteScope(() => {
   queryParams.value.siteCode = siteFilter.value || null
   queryParams.value.pageNum = 1
@@ -207,7 +191,7 @@ function getList() {
 function cancel() { open.value = false; reset() }
 function reset() {
   proxy.resetForm("warehouseRef")
-  createKind.value='ordinary';openingMode.value='zero';preview.value=null
+  createKind.value='ordinary';openingMode.value='zero'
   form.value = {
     warehouseCode: null,
     // 新增默认站点取当前站点；ALL 时留空，必须由用户选择（仓库站点创建后不可变）

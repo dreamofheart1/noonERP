@@ -1,14 +1,6 @@
 <template>
   <div class="app-container">
-  <el-alert :title="`当前站点：${siteLabel} · 收货记录为只读台账，成本只含采购价；未实现的费用分摊待接入`" type="info" :closable="false" show-icon style="margin-bottom: 12px" />
-
-    <el-alert
-      title="M3 隔离演示数据，成本口径只含采购价不含头程费用；收货不生成库存批次。"
-      type="warning"
-      :closable="false"
-      show-icon
-      style="margin-bottom: 12px"
-    />
+  <el-alert :title="`当前站点：${siteLabel} · 收货记录仅供查看，成本不包含头程费用`" type="info" :closable="false" show-icon style="margin-bottom: 12px" />
     <el-form :model="queryParams" ref="queryRef" :inline="true" v-show="showSearch" label-width="86px">
       <el-form-item label="采购单ID" prop="orderId">
         <el-input-number v-model="queryParams.orderId" :min="1" :precision="0" controls-position="right" style="width:180px" placeholder="请输入采购单ID" @keyup.enter="handleQuery" />

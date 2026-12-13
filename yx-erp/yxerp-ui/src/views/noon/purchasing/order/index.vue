@@ -1,15 +1,7 @@
 <template>
   <div class="app-container">
-  <el-alert :title="`当前站点：${siteLabel} · 状态机：DRAFT → CONFIRMED → PARTIAL_RECEIVED → RECEIVED → CLOSED；仅当前状态可用操作`" type="info" :closable="false" show-icon style="margin-bottom: 12px" />
-
-    <el-alert
-      title="M3 隔离演示数据，成本口径只含采购价不含头程费用；收货不生成库存批次。"
-      type="warning"
-      :closable="false"
-      show-icon
-      style="margin-bottom: 12px"
-    />
-    <el-alert title="直发主路径：采购单先登记收货（记成本、不建本地库存）→ 头程费用关联采购单 → ASN 采购直发 → FBN 官方仓实收后才产生可用库存。" type="success" :closable="false" show-icon style="margin-bottom: 12px" />
+  <el-alert :title="`当前站点：${siteLabel} · 可用操作取决于采购单状态`" type="info" :closable="false" show-icon style="margin-bottom: 12px" />
+    <el-alert title="采购收货只登记数量和采购成本；后续通过头程和 ASN 跟踪送仓。" type="success" :closable="false" show-icon style="margin-bottom: 12px" />
     <el-form :model="queryParams" ref="queryRef" :inline="true" v-show="showSearch" label-width="86px">
       <el-form-item label="采购单号" prop="orderNo">
         <el-input v-model="queryParams.orderNo" placeholder="请输入采购单号" clearable style="width:180px" @keyup.enter="handleQuery" />

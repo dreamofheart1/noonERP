@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS noon_rtv_shipment (
   synced_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   UNIQUE KEY uk_noon_rtv_shipment (site_code, shipment_nr),
   KEY idx_noon_rtv_request (site_code, request_nr)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Noon 退仓申请及运输记录';
 
 INSERT INTO sys_menu (menu_id,menu_name,parent_id,order_num,path,component,is_frame,is_cache,menu_type,visible,status,perms,icon,create_by,create_time,remark)
 SELECT 3914,'Noon退仓记录',3900,5,'rtv-returns','noon/sellerlab/rtvReturns/index',1,0,'C','0','0','noon:masterdata:sku:list','list','admin',NOW(),'Noon 退回及销毁记录'

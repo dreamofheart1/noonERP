@@ -6,9 +6,9 @@
 -->
 <template>
   <div class="app-container">
-  <el-alert :title="`当前站点：${siteLabel} · 调拨：发运拆在途子批次，收货转 OPEN；短少须登记异常，未实现项已标注`" type="info" :closable="false" show-icon style="margin-bottom: 12px" />
+  <el-alert :title="`当前站点：${siteLabel} · 调拨发运后计入在途，收货时请核对实际数量`" type="info" :closable="false" show-icon style="margin-bottom: 12px" />
 
-    <el-alert title="M4 调拨闭环：发运从源批次拆出在途子批次（源仓可用减/目标仓在途增），收货转 OPEN 并冲销短少。调拨单由上游单据/种子产生，本页负责发运与收货。" type="info" :closable="false" show-icon style="margin-bottom: 12px" />
+    <el-alert title="发运会减少源仓可用库存；收货后增加目标仓库存，短少需核对。" type="info" :closable="false" show-icon style="margin-bottom: 12px" />
 
     <el-form :model="queryParams" ref="queryRef" :inline="true" v-show="showSearch" label-width="80px">
       <el-form-item label="站点">

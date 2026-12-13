@@ -1,11 +1,18 @@
 <template>
   <div class="app-container">
     <el-alert type="info" :closable="false" show-icon title="每个站点每天显示最新一次成功拉取的库存快照，历史快照不会修改系统库存。" />
-    <el-form :inline="true" style="margin-top:12px">
+    <div v-if="!selected" class="conditions"><div class="conditions-title">从 Noon 拉取</div>
+      <el-form :inline="true"><el-form-item label="站点"><el-select v-model="syncSite" style="width:100px" :disabled="syncing"><el-option label="AE" value="AE" /><el-option label="SA" value="SA" /></el-select></el-form-item>
+        <el-form-item><el-button type="primary" icon="RefreshRight" :loading="syncing" @click="sync" v-hasPermi="['noon:masterdata:sku:save']">从 Noon 拉取</el-button></el-form-item>
+      </el-form>
+    </div>
+    <div class="conditions"><div class="conditions-title">{{ selected ? '快照详情' : '查询库存快照' }}</div>
+    <el-form :inline="true">
       <el-form-item label="站点"><el-select v-model="site" style="width:100px" :disabled="!!selected"><el-option label="AE" value="AE" /><el-option label="SA" value="SA" /></el-select></el-form-item>
-      <el-form-item v-if="!selected"><el-button icon="Refresh" @click="loadRuns">刷新</el-button><el-button type="primary" icon="RefreshRight" :loading="syncing" @click="sync" v-hasPermi="['noon:masterdata:sku:save']">从 Noon 拉取</el-button></el-form-item>
+      <el-form-item v-if="!selected"><el-button icon="Refresh" @click="loadRuns">查询</el-button></el-form-item>
       <el-form-item v-else><el-button icon="ArrowLeft" @click="back">返回快照列表</el-button></el-form-item>
     </el-form>
+    </div>
     <template v-if="!selected">
       <el-table v-loading="loading" :data="runs" border>
         <el-table-column label="站点" prop="site_code" width="100" />
@@ -39,7 +46,7 @@
 <script setup name="NoonFbnCompare">
 import { listFbnRuns, listFbnRunItems, listFbnSystemOnly, syncFbnInventory } from '@/api/noon/sellerlab'
 const { proxy } = getCurrentInstance()
-const site=ref('AE'), runs=ref([]), items=ref([]), selected=ref(null), loading=ref(false), syncing=ref(false)
+const site=ref('AE'), syncSite=ref('AE'), runs=ref([]), items=ref([]), selected=ref(null), loading=ref(false), syncing=ref(false)
 const systemOnly=ref([]), systemOnlyTruncated=ref(false)
 const page=ref(1), limit=ref(20), total=ref(0), detailPage=ref(1), detailLimit=ref(20), detailTotal=ref(0)
 let version=0
@@ -47,7 +54,11 @@ async function loadRuns(){const current=++version;const currentSite=site.value;l
 async function loadItems(){const current=++version;const runId=selected.value?.id;if(!runId)return;loading.value=true;try{const res=await listFbnRunItems({siteCode:site.value,runId,offset:(detailPage.value-1)*detailLimit.value,limit:detailLimit.value});if(current!==version)return;items.value=res.data?.rows||[];detailTotal.value=Number(res.data?.total||0)}finally{if(current===version)loading.value=false}}
 function openRun(row){selected.value=row;detailPage.value=1;items.value=[];systemOnly.value=[];loadItems();const runId=row.id;const currentSite=site.value;listFbnSystemOnly(currentSite,runId).then(res=>{if(selected.value?.id!==runId || site.value!==currentSite)return;const rows=res.data||[];systemOnlyTruncated.value=rows.length>200;systemOnly.value=rows.slice(0,200)}).catch(()=>{if(selected.value?.id===runId)systemOnly.value=[]})}
 function back(){selected.value=null;items.value=[];loadRuns()}
-function sync(){proxy.$modal.confirm('从 Noon 拉取当前库存快照？同一天列表显示最新一次。').then(async()=>{syncing.value=true;try{const res=await syncFbnInventory(site.value);proxy.$modal.msgSuccess(`拉取完成，${res.data?.platformRows||0} 条`);page.value=1;await loadRuns()}finally{syncing.value=false}}).catch(()=>{})}
+function sync(){proxy.$modal.confirm('从 Noon 拉取当前库存快照？同一天列表显示最新一次。').then(async()=>{const currentSite=syncSite.value;syncing.value=true;try{const res=await syncFbnInventory(currentSite);proxy.$modal.msgSuccess(`拉取完成，${res.data?.platformRows||0} 条`);if(site.value===currentSite && !selected.value)await loadRuns()}finally{syncing.value=false}}).catch(()=>{})}
 watch(site,()=>{selected.value=null;page.value=1;runs.value=[];loadRuns()})
 loadRuns()
 </script>
+<style scoped>
+.conditions { margin-top: 12px; padding: 12px 14px 0; border: 1px solid #e4e7ed; border-radius: 4px; }
+.conditions-title { font-weight: 600; margin-bottom: 12px; }
+</style>

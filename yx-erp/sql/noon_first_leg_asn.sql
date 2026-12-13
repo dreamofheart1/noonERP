@@ -6,7 +6,7 @@ CREATE TABLE IF NOT EXISTS log_first_leg_asn (
   KEY idx_first_leg_asn_head (first_leg_id),
   CONSTRAINT fk_first_leg_asn_asn FOREIGN KEY (asn_id) REFERENCES log_asn(id),
   CONSTRAINT fk_first_leg_asn_head FOREIGN KEY (first_leg_id) REFERENCES log_first_leg(id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='头程运输单与系统 ASN 关联';
 
 -- 一个平台 ASN 最多关联一个头程和一个 ERP ASN；同站点校验由服务端执行。
 CREATE TABLE IF NOT EXISTS noon_platform_asn_binding (
@@ -20,4 +20,4 @@ CREATE TABLE IF NOT EXISTS noon_platform_asn_binding (
   CONSTRAINT fk_platform_asn_snapshot FOREIGN KEY (platform_asn_id) REFERENCES noon_asn_platform(id),
   CONSTRAINT fk_platform_asn_first_leg FOREIGN KEY (first_leg_id) REFERENCES log_first_leg(id),
   CONSTRAINT fk_platform_asn_erp FOREIGN KEY (asn_id) REFERENCES log_asn(id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='平台 ASN 与系统 ASN 及头程关联';

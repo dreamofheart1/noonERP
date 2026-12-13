@@ -291,6 +291,13 @@ class NoonSellerLabSyncServiceTest
         org.junit.jupiter.api.Assertions.assertFalse(service.listAsn("AE",1,1,"ASN_STATUS_INBOUNDED").rows().get(0).detailsFetched());
         assertEquals("A",service.listAsn("AE",1,1,"ASN_STATUS_INBOUNDED").rows().get(0).platformAsnNr());
         assertEquals(0,service.listAsn("AE",0,10,"ASN_STATUS_EXPIRED").total());
+        jdbc.update("update noon_asn_platform set items_json=? where id=1", "{\"declared\":[{\"partner_sku\":\"NM000028\",\"sku\":\"NOON-A\"}]}");
+        jdbc.update("update noon_asn_platform set items_json=? where id=3", "{\"declared\":[],\"received\":[{\"partner_sku\":\"NM000028\",\"sku\":\"NOON-B\"}]}");
+        assertEquals(2,service.listAsn("AE",0,1,"ASN_STATUS_INBOUNDED","000028").total());
+        assertEquals("C",service.listAsn("AE",0,1,"ASN_STATUS_INBOUNDED","000028").rows().get(0).platformAsnNr());
+        assertEquals("A",service.listAsn("AE",1,1,"ASN_STATUS_INBOUNDED","000028").rows().get(0).platformAsnNr());
+        assertEquals("C",service.listAsn("AE",0,10,null,"noon-b").rows().get(0).platformAsnNr());
+        assertEquals(0,service.listAsn("AE",0,10,"ASN_STATUS_CANCELED","000028").total());
         loginAs(2L); assertThrows(AccessDeniedException.class,()->service.listAsnStatuses("AE"));
     }
 

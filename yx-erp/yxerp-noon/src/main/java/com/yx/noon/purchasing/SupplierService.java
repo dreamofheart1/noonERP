@@ -156,7 +156,7 @@ public class SupplierService
         return id;
     }
 
-    /** 启停：仅超管；不提供物理删除入口。停用不影响历史采购单。 */
+    /** 启停：仅超管；停用不影响历史采购单。 */
     @Transactional(rollbackFor = Exception.class)
     public void setStatus(long id, String status)
     {
@@ -167,6 +167,23 @@ public class SupplierService
                 normalized, id, before.supplierNo());
         if (updated == 0) throw new IllegalArgumentException("供应商不存在: id=" + id);
         audit.record(ENTITY, id, PurchasingAudit.ACTION_STATUS, before, find(id));
+    }
+
+    /** 未被采购单引用的供应商可以删除；保留删除前审计快照。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void delete(long id)
+    {
+        guard.requireAdministrator();
+        SupplierRow before = lockExisting(id);
+        Long referenced = jdbc.queryForObject("SELECT COUNT(*) FROM pur_order WHERE supplier_id=?", Long.class, id);
+        if (referenced != null && referenced > 0)
+            throw new IllegalArgumentException("该供应商已被采购单使用，不能删除；可以停用");
+        Integer legacy = jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='md_sku_supplier'", Integer.class);
+        if (legacy != null && legacy > 0 && jdbc.queryForObject("SELECT COUNT(*) FROM md_sku_supplier WHERE supplier_id=?", Long.class, id) > 0)
+            throw new IllegalArgumentException("该供应商存在历史报价，不能删除；可以停用");
+        if (jdbc.update("DELETE FROM md_supplier WHERE id=?", id) != 1)
+            throw new IllegalArgumentException("供应商不存在: id=" + id);
+        audit.record(ENTITY, id, PurchasingAudit.ACTION_DELETE, before, null);
     }
 
     /** 读闸门：传 siteCode 先 requireSite；否则要求至少 1 个授权站点（空授权零行）。 */
