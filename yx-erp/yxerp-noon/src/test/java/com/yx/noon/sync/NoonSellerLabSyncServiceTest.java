@@ -1,7 +1,6 @@
 package com.yx.noon.sync;
 
 import java.sql.Timestamp;
-import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 import javax.sql.DataSource;
@@ -148,75 +147,20 @@ class NoonSellerLabSyncServiceTest
         service.persistFbn("AE", List.of(new FbnInventoryRow("AE", "NM1", "Z1", "AUH01", 12, 2, 14)));
         try { Thread.sleep(5); } catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new IllegalStateException(e); }
         service.persistFbn("AE", List.of());
-        assertEquals(0, service.compare("AE", 0, 50).rows().size());
+        long runId = ((Number) service.fbnRuns("AE", 0, 20).rows().get(0).get("ID")).longValue();
+        assertEquals(0, service.fbnRunItems("AE", runId, 0, 50).rows().size());
         assertEquals(1, jdbc.queryForObject("select count(*) from noon_fbn_sync_run where site_code='AE'", Integer.class));
     }
 
     @Test
-    void fbnUpsertIsIdempotentAndCompareMarksMissingLedger()
+    void fbnUpsertIsIdempotent()
     {
-        Timestamp now = Timestamp.valueOf(LocalDateTime.now());
         service.persistFbn("AE", List.of(new FbnInventoryRow("AE", "NM1", "Z1", "AUH01", 12, 2, 14)));
         try { Thread.sleep(5); } catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new IllegalStateException(e); }
         service.persistFbn("AE", List.of(new FbnInventoryRow("AE", "NM1", "Z1", "AUH01", 10, 2, 12)));
         assertEquals(1, jdbc.queryForObject("select count(*) from noon_fbn_inventory_snapshot", Integer.class));
         assertEquals(10, jdbc.queryForObject("select saleable from noon_fbn_inventory_snapshot order by captured_at desc limit 1", Integer.class));
 
-        jdbc.update("insert into md_warehouse(id,warehouse_code,site_code,warehouse_name,is_fbn) values "
-                + "(1,'FBN-AE','AE','AE FBN',1), (2,'LOCAL-AE','AE','AE Local',0)");
-
-        jdbc.update("insert into noon_fbn_warehouse_binding values ('AE',1,'test')");
-        jdbc.update("insert into md_warehouse(id,warehouse_code,site_code,warehouse_name,is_fbn) values (4,'SYSTEM-AE','AE','System FBN',1)");
-        jdbc.update("insert into noon_fbn_ledger_binding values ('AE',4,1)");
-        NoonSellerLabCompare cmp = service.compare("AE", 0, 50);
-        assertEquals("image.png", cmp.rows().get(0).imageUrl());
-        assertEquals("Speaker", cmp.rows().get(0).productName());
-        assertEquals(1, cmp.rows().size());
-        assertEquals(1, cmp.total());
-        assertNull(cmp.rows().get(0).systemAvailable(), "系统无台账记录必须显示未同步，不得当 0");
-        assertEquals("系统无 FBN 仓台账记录（未发生入库/直发收货），不可比较，差异不代表丢货", cmp.rows().get(0).note());
-
-        jdbc.update("insert into inv_stock_ledger(sku_id,warehouse_id,site_code,qty_available,qty_unsellable,qty_in_transit) values (1,1,'AE',8,1,0)");
-        // 本地仓 99 不得计入 FBN 对比（复核2）
-        jdbc.update("insert into inv_stock_ledger(sku_id,warehouse_id,site_code,qty_available,qty_unsellable,qty_in_transit) values (1,2,'AE',99,0,0)");
-        NoonSellerLabCompare cmp2 = service.compare("AE", 0, 50);
-        assertEquals(8, cmp2.rows().get(0).systemAvailable());
-        assertEquals(2, cmp2.rows().get(0).officialSaleable() - cmp2.rows().get(0).systemAvailable());
-        assertEquals("", cmp2.rows().get(0).note());
-        jdbc.update("insert into md_sku(id,sku_code) values (2,'UNMAPPED')");
-        jdbc.update("insert into inv_stock_ledger(sku_id,warehouse_id,site_code,qty_available,qty_unsellable,qty_in_transit) values (2,1,'AE',7,1,0)");
-        var missing = service.compare("AE", 1, 1);
-        assertEquals(2, missing.total());
-        assertEquals("UNMAPPED", missing.rows().get(0).partnerSku());
-        assertEquals(0, missing.rows().get(0).officialSaleable());
-        assertEquals(7, missing.rows().get(0).systemAvailable());
-        org.junit.jupiter.api.Assertions.assertTrue(missing.rows().get(0).note().contains("未匹配"));
-        jdbc.update("insert into md_sku(id,sku_code) values (3,'SYSTEM-ONLY')");
-        jdbc.update("insert into inv_stock_ledger(sku_id,warehouse_id,site_code,qty_available,qty_unsellable,qty_in_transit) values (3,4,'AE',99,0,0)");
-        assertEquals(1, service.systemOnlyInventory("AE").size(), "系统入库仓的记录不能混入 Noon 实收仓待核清单");
-        jdbc.update("insert into md_warehouse(id,warehouse_code,site_code,warehouse_name,is_fbn) values (3,'FBN-OTHER','AE','Other FBN',1)");
-        assertEquals(8, service.compare("AE", 0, 50).rows().get(0).systemAvailable());
-        jdbc.update("delete from noon_fbn_warehouse_binding where site_code='AE'");
-        assertEquals(8, service.compare("AE", 0, 50).rows().get(0).systemAvailable(), "对账必须使用 Noon 实收仓绑定");
-        jdbc.update("delete from noon_fbn_ledger_binding where site_code='AE'");
-        assertNull(service.compare("AE", 0, 50).rows().get(0).systemAvailable());
-        assertThrows(IllegalArgumentException.class, () -> service.systemOnlyInventory("AE"));
-        jdbc.update("insert into noon_fbn_warehouse_binding values ('AE',1,'test')");
-        jdbc.update("insert into noon_fbn_ledger_binding values ('AE',4,1)");
-        jdbc.update("delete from md_warehouse where id=3");
-        jdbc.update("insert into md_partner_sku(partner_sku,sku_id,site_code,business_model) values ('NM2',1,'AE','noon')");
-        assertNull(service.compare("AE", 0, 50).rows().get(0).systemAvailable());
-    }
-
-    @Test
-    void compareUsesSelectedSnapshotAndRejectsOtherSite() {
-        jdbc.update("insert into noon_fbn_sync_run(site_code,captured_at,row_count) values ('AE','2026-12-08 12:00:00',1),('AE','2026-12-10 12:00:00',1),('SA','2026-12-09 12:00:00',0)");
-        jdbc.update("insert into noon_fbn_inventory_snapshot(site_code,partner_sku,sku,warehouse_code,saleable,non_saleable,qty,captured_at) values ('AE','NM1','N1','W',5,0,5,'2026-12-08 12:00:00'),('AE','NM1','N1','W',9,0,9,'2026-12-10 12:00:00')");
-        Long first = jdbc.queryForObject("select id from noon_fbn_sync_run where site_code='AE' order by captured_at limit 1",Long.class);
-        Long other = jdbc.queryForObject("select id from noon_fbn_sync_run where site_code='SA'",Long.class);
-        assertEquals(5,service.compare("AE",first,0,20).rows().get(0).officialSaleable());
-        assertEquals(9,service.compare("AE",0,20).rows().get(0).officialSaleable());
-        assertThrows(IllegalArgumentException.class,()->service.compare("AE",other,0,20));
     }
 
     @Test

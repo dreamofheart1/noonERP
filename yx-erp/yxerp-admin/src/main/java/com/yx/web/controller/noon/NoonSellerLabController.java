@@ -91,17 +91,6 @@ public class NoonSellerLabController
     @GetMapping("/asn/statuses")
     public AjaxResult listAsnStatuses(@RequestParam(defaultValue = "AE") String siteCode) { return AjaxResult.success(service.listAsnStatuses(siteCode)); }
 
-    /** 库存简单数量对比：官方快照 vs ERP 四态台账；口径/映射不一致明确标注，不认定丢货。 */
-    @PreAuthorize("@ss.hasPermi('noon:masterdata:sku:list')")
-    @GetMapping("/fbn-inventory/compare")
-    public AjaxResult compare(@RequestParam(defaultValue = "AE") String siteCode,
-                              @RequestParam(required = false) Long runId,
-                              @RequestParam(defaultValue = "0") int offset,
-                              @RequestParam(defaultValue = "50") int limit)
-    {
-        return AjaxResult.success(service.compare(siteCode, runId, offset, Math.min(Math.max(limit, 1), 200)));
-    }
-
     @PreAuthorize("@ss.hasPermi('noon:masterdata:sku:list')")
     @GetMapping("/fbn-inventory/runs")
     public AjaxResult fbnRuns(@RequestParam(defaultValue="AE") String siteCode, @RequestParam(defaultValue="0") int offset, @RequestParam(defaultValue="20") int limit) {

@@ -25,29 +25,3 @@ CREATE TABLE IF NOT EXISTS noon_opening_proposal (
   UNIQUE KEY uk_opening_prop (proposal_no, site_code, partner_sku, warehouse_id, snapshot_at),
   KEY idx_opening_status (status, site_code)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='期初库存建议（确认前不建账）';
-
--- 期初建账审计：每次确认的批次与证据，append-only
-CREATE TABLE IF NOT EXISTS noon_opening_audit (
-  id BIGINT AUTO_INCREMENT PRIMARY KEY,
-  proposal_no VARCHAR(64) NOT NULL,
-  site_code VARCHAR(8) NOT NULL,
-  action VARCHAR(24) NOT NULL COMMENT 'CONFIRM/REJECT',
-  operator VARCHAR(64),
-  detail_json JSON COMMENT '建议与建账结果摘要（不存凭据）',
-  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-  KEY idx_opening_audit (proposal_no)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='期初库存确认审计';
-
--- 销售明细转正式订单的映射：item_nr 快照 -> sal_order/sal_order_item，幂等
-CREATE TABLE IF NOT EXISTS noon_sales_link (
-  id BIGINT AUTO_INCREMENT PRIMARY KEY,
-  site_code VARCHAR(8) NOT NULL,
-  item_nr VARCHAR(128) NOT NULL COMMENT '平台明细标识',
-  sal_order_id BIGINT COMMENT 'ERP正式订单（未关联为NULL，不得用0冒充）',
-  sal_order_item_id BIGINT COMMENT 'ERP正式订单行（未关联为NULL）',
-  status VARCHAR(32) NOT NULL COMMENT 'latest platform status',
-  delivered_at DATETIME(3),
-  synced_at DATETIME(3) NOT NULL,
-  UNIQUE KEY uk_sales_link (site_code, item_nr),
-  KEY idx_sales_link_order (sal_order_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Noon销售明细与ERP正式订单的可追溯映射';
