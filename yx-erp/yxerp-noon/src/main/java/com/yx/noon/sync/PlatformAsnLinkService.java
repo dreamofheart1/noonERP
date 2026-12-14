@@ -133,11 +133,11 @@ public class PlatformAsnLinkService {
    try { if (q.isIntegralNumber() && q.canConvertToInt()) qty=q.intValue(); else if(q.isTextual() && q.asText().matches("[0-9]{1,10}")) qty=Integer.parseInt(q.asText()); else throw new NumberFormatException(); }
    catch(NumberFormatException e){throw new IllegalArgumentException("平台商品缺少有效 Partner SKU 或申报数量，需先核对");}
    if(partner.isEmpty() || qty<=0) throw new IllegalArgumentException("平台商品缺少有效 Partner SKU 或申报数量，需先核对");
-   List<Long> mappings=jdbc.queryForList("SELECT DISTINCT sku_id FROM md_partner_sku WHERE site_code=? AND partner_sku=? AND business_model='noon'",Long.class,site,partner);
+   List<Long> mappings=jdbc.queryForList("SELECT DISTINCT sku_id FROM md_partner_sku WHERE ? IN (site_code, CASE WHEN site_code='SHARED' THEN 'AE' END, CASE WHEN site_code='SHARED' THEN 'SA' END) AND partner_sku=? AND business_model='noon'",Long.class,site,partner);
    if(mappings.size()!=1) throw new IllegalArgumentException("平台商品 "+partner+" 缺少唯一的本站点 SKU 映射，请先处理");
    long sku=mappings.get(0);String old=partners.putIfAbsent(sku,partner);
    if(old!=null && !old.equals(partner)) throw new IllegalArgumentException("多个平台商品映射同一系统 SKU，无法自动分配，请先核对");
-   Integer partnerCount=jdbc.queryForObject("SELECT COUNT(DISTINCT partner_sku) FROM md_partner_sku WHERE site_code=? AND sku_id=? AND business_model='noon'",Integer.class,site,sku);
+   Integer partnerCount=jdbc.queryForObject("SELECT COUNT(DISTINCT partner_sku) FROM md_partner_sku WHERE ? IN (site_code, CASE WHEN site_code='SHARED' THEN 'AE' END, CASE WHEN site_code='SHARED' THEN 'SA' END) AND sku_id=? AND business_model='noon'",Integer.class,site,sku);
    if(partnerCount==null || partnerCount!=1) throw new IllegalArgumentException("系统 SKU 对应多个平台商品，无法安全自动关联，请先核对映射");
    try{quantities.merge(sku,qty,Math::addExact);}catch(ArithmeticException e){throw new IllegalArgumentException("平台数量过大",e);}
   }

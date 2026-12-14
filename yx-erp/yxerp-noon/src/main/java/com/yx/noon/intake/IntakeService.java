@@ -413,7 +413,7 @@ public class IntakeService
         if (skuRows.isEmpty()) return "MASTER_DATA_UNVERIFIED";
 
         List<Map<String, Object>> partnerRows = jdbc.queryForList(
-                "SELECT id FROM md_partner_sku WHERE partner_sku=? AND sku_id=? AND site_code=? AND status='ACTIVE'",
+                "SELECT id FROM md_partner_sku WHERE partner_sku=? AND sku_id=? AND ? IN (site_code, CASE WHEN site_code='SHARED' THEN 'AE' END, CASE WHEN site_code='SHARED' THEN 'SA' END) AND status='ACTIVE'",
                 in.partnerSku(), in.skuId(), in.siteCode());
         return partnerRows.isEmpty() ? "MASTER_DATA_UNVERIFIED" : null;
     }

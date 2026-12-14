@@ -181,7 +181,7 @@ public class InventoryBookService {
         if (delta.isEmpty()) return;
         var mappings = new HashMap<String,Long>();
         var counts = new HashMap<Long,Integer>();
-        for (var row : jdbc.queryForList("SELECT partner_sku,sku_id FROM md_partner_sku WHERE site_code=? AND business_model='noon'", site)) {
+        for (var row : jdbc.queryForList("SELECT partner_sku,sku_id FROM md_partner_sku WHERE ? IN (site_code, CASE WHEN site_code='SHARED' THEN 'AE' END, CASE WHEN site_code='SHARED' THEN 'SA' END) AND business_model='noon'", site)) {
             long sku = ((Number) row.get("sku_id")).longValue();
             mappings.put((String) row.get("partner_sku"), sku);
             counts.merge(sku, 1, Integer::sum);
@@ -197,7 +197,7 @@ public class InventoryBookService {
     private void writeStock(long warehouseId, String site, Map<String,Integer> quantities, List<String> issues) {
         Map<String,Long> skuIds = new HashMap<>();
         for (var row : jdbc.queryForList("""
-                SELECT partner_sku,sku_id FROM md_partner_sku WHERE site_code=? AND business_model='noon'
+                SELECT partner_sku,sku_id FROM md_partner_sku WHERE ? IN (site_code, CASE WHEN site_code='SHARED' THEN 'AE' END, CASE WHEN site_code='SHARED' THEN 'SA' END) AND business_model='noon'
                 """, site)) {
             skuIds.put((String) row.get("partner_sku"), ((Number) row.get("sku_id")).longValue());
         }
@@ -250,7 +250,7 @@ public class InventoryBookService {
             jdbc.query("""
                     SELECT COALESCE(p.partner_sku,s.sku_code) AS partner_sku,l.qty_available
                     FROM inv_stock_ledger l JOIN md_sku s ON s.id=l.sku_id
-                    LEFT JOIN md_partner_sku p ON p.site_code=l.site_code AND p.business_model='noon' AND p.sku_id=l.sku_id
+                    LEFT JOIN md_partner_sku p ON (p.site_code=l.site_code OR (p.site_code='SHARED' AND l.site_code IN ('AE','SA'))) AND p.business_model='noon' AND p.sku_id=l.sku_id
                     WHERE l.warehouse_id=? AND l.site_code=?
                     """, rs -> { current.put(rs.getString("partner_sku"), rs.getInt("qty_available")); },
                     ((Number) book.get("warehouse_id")).longValue(), site);

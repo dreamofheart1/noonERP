@@ -750,6 +750,43 @@ class MasterDataServiceTest
     }
 
     @Test
+    void skuDeleteRequiresAdminAndNoReferences()
+    {
+        login(1L);
+        long id = skuService.save(new SkuInput("DELETE-ME", null, null, null, null, null, null, null, null, null));
+        login(2L);
+        assertThrows(AccessDeniedException.class, () -> skuService.delete(id));
+        login(1L);
+        String[] tables = {"noon_site_offer",
+                "pur_order_item",
+                "inv_batch",
+                "inv_batch_consumption",
+                "inv_inbound_item",
+                "inv_stock_ledger",
+                "inv_stock_move",
+                "inv_stocktake_item",
+                "inv_transfer_item",
+                "log_asn_item",
+                "noon_opening_proposal",
+                "sal_order",
+                "sal_order_item",
+                "sal_return"};
+        for (String table : tables) jdbc.execute("create table " + table + " (sku_id bigint)");
+        jdbc.update("insert into md_partner_sku(partner_sku,sku_id,site_code,status) values ('P',?,'SHARED','INACTIVE')", id);
+        assertThrows(IllegalArgumentException.class, () -> skuService.delete(id));
+        jdbc.update("delete from md_partner_sku where sku_id=?", id);
+        for (String table : tables) {
+            jdbc.update("insert into " + table + "(sku_id) values (?)", id);
+            assertThrows(IllegalArgumentException.class, () -> skuService.delete(id), table);
+            jdbc.update("delete from " + table + " where sku_id=?", id);
+        }
+        skuService.delete(id);
+        assertThrows(IllegalArgumentException.class, () -> skuService.get(id));
+        assertEquals(1, jdbc.queryForObject("select count(*) from noon_m2_audit_log where entity_type='SKU' "
+                + "and entity_id=? and action='DELETE' and before_json is not null", Integer.class, id));
+    }
+
+    @Test
     void partnerSkuQueryPagingAndSiteScope()
     {
         login(1L);
@@ -759,8 +796,8 @@ class MasterDataServiceTest
         long sku1 = skuService.save(new SkuInput("SKU-PS-1", null, null, null, null, null, null, null, null, null));
         long sku2 = skuService.save(new SkuInput("SKU-PS-2", null, null, null, null, null, null, null, null, null));
         for (int i = 1; i <= 5; i++)
-            partnerSkuService.save(new PartnerSkuInput("P-A-" + i, i <= 3 ? sku1 : sku2, "AE", null, null, null, null));
-        partnerSkuService.save(new PartnerSkuInput("P-S-1", sku1, "SA", null, null, null, null));
+            partnerSkuService.save(new PartnerSkuInput("P-A-" + i, i <= 3 ? sku1 : sku2, "AE", "supermall", null, null, null));
+        partnerSkuService.save(new PartnerSkuInput("P-S-1", sku1, "SA", "supermall", null, null, null));
 
         PageResult<PartnerSkuRow> aeRows = partnerSkuService.list(null, 0, 10,
                 new PartnerSkuQuery(" p-a ", null, null, null));
@@ -783,8 +820,13 @@ class MasterDataServiceTest
         assertPageWalk(expected, 2, (offset, size) -> ids(partnerSkuService.list(null, offset, size,
                 new PartnerSkuQuery("P-A", null, null, null)).rows(), PartnerSkuRow::id));
 
-        login(2L); // 仅 AE
-        assertEquals(5, partnerSkuService.list(null, 0, 10, null).total(), "普通用户只统计授权站点映射");
+        long shared = partnerSkuService.save(new PartnerSkuInput("COMMON", sku1, "AE", "noon", null, null, null));
+        assertEquals("SHARED", partnerSkuService.get(shared).siteCode());
+        for (String site : new String[]{"AE", "SA", null})
+            assertEquals(1, partnerSkuService.list(site, 0, 10, new PartnerSkuQuery("COMMON", null, null, null)).total());
+        login(2L);
+        assertThrows(AccessDeniedException.class, () -> partnerSkuService.setStatus(shared, "INACTIVE")); // 仅 AE
+        assertEquals(6, partnerSkuService.list(null, 0, 10, null).total(), "普通用户只统计授权站点映射");
         assertEquals(0, partnerSkuService.list(null, 0, 10,
                 new PartnerSkuQuery("P-S", null, null, null)).total(), "未授权站点映射不计入 total");
 

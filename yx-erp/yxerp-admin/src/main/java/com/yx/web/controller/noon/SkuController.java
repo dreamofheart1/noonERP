@@ -89,6 +89,14 @@ public class SkuController
     }
 
     @PreAuthorize("@ss.hasPermi('noon:masterdata:sku:save')")
+    @PostMapping("/{id}/delete")
+    public AjaxResult delete(@PathVariable long id)
+    {
+        service.delete(id);
+        return AjaxResult.success();
+    }
+
+    @PreAuthorize("@ss.hasPermi('noon:masterdata:sku:save')")
     @PostMapping("/sort")
     public AjaxResult updateSort(@RequestBody java.util.List<SkuService.SortEntry> entries)
     {

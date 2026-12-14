@@ -28,6 +28,7 @@
       <el-col :span="1.5"><el-button type="success" plain icon="Edit" :disabled="single" @click="handleUpdate" v-hasPermi="['noon:masterdata:sku:save']">修改</el-button></el-col>
       <el-col :span="1.5"><el-button type="warning" plain icon="Close" :disabled="single" @click="handleDisable" v-hasPermi="['noon:masterdata:sku:status']">停用</el-button></el-col>
       <el-col :span="1.5"><el-button type="primary" plain icon="Check" :disabled="single" @click="handleEnable" v-hasPermi="['noon:masterdata:sku:status']">启用</el-button></el-col>
+      <el-col :span="1.5"><el-button type="danger" plain icon="Delete" :disabled="single || loading" :loading="deleting" @click="handleDelete" v-hasPermi="['noon:masterdata:sku:save']">删除</el-button></el-col>
       <el-col :span="1.5"><NoonSyncButton @completed="getList" v-hasPermi="['noon:masterdata:sku:save']" /></el-col>
       <el-col :span="1.5"><el-button type="primary" plain :disabled="ids.length === 0" @click="openSpu" v-hasPermi="['noon:masterdata:sku:save']">设置 SPU</el-button></el-col>
       <el-col :span="1.5"><el-button plain :disabled="ids.length === 0" @click="removeSpu" v-hasPermi="['noon:masterdata:sku:save']">移出分组</el-button></el-col>
@@ -148,7 +149,7 @@
 
 <script setup name="Sku">
 import NoonSyncButton from "../components/NoonSyncButton.vue"
-import { listSkuGroups, listSpuOptions, assignSpu, unassignSpu, updateGroupSort, getSku, addSku, updateSku, changeSkuStatus } from "@/api/noon/masterdata/sku"
+import { listSkuGroups, listSpuOptions, assignSpu, unassignSpu, updateGroupSort, getSku, addSku, updateSku, changeSkuStatus, deleteSku } from "@/api/noon/masterdata/sku"
 import { useRouter } from "vue-router"
 const { proxy } = getCurrentInstance()
 const router = useRouter()
@@ -288,6 +289,24 @@ function handleSelectionChange(sel) {
   const unique = new Map()
   sel.filter(row => !row.isGroup).forEach(row => unique.set(row.id, row))
   selectedRows.value = [...unique.values()]; ids.value = [...unique.keys()]; single.value = ids.value.length !== 1
+}
+const deleting = ref(false)
+async function handleDelete() {
+  if (deleting.value || selectedRows.value.length !== 1) return
+  const { id, skuCode } = selectedRows.value[0]
+  try {
+    await proxy.$modal.confirm(`确定永久删除 SKU「${skuCode}」吗？删除后无法恢复，已关联业务的商品只能停用。`)
+  } catch { return }
+  deleting.value = true
+  try {
+    await deleteSku(id)
+    proxy.$modal.msgSuccess("已删除")
+    skuTable.value.clearSelection()
+    if (skuList.value.length === 1 && queryParams.value.pageNum > 1) queryParams.value.pageNum--
+    getList()
+  } finally {
+    deleting.value = false
+  }
 }
 function handleAdd() { reset(); open.value = true; title.value = "添加SKU" }
 function toPurchaseOrder(row) {

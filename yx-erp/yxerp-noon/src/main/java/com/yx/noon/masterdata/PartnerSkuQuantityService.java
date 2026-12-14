@@ -18,9 +18,7 @@ import org.springframework.stereotype.Service;
  * <p>阶段口径：采购确认后，尚未进入下一阶段的数量计入采购中；
  * 头程发运后，已到海外但尚未送仓的数量仍计入头程阶段；
  * 送仓在途 = ASN 已发运未官方收货（仅 SEALED）；
- * FBN 仓可用 / 本地仓可用 = 四态台账按仓库 is_fbn 区分。</p>
- *
- * <p>Noon 官方实时库存未接入，明确列为「待接入」，不以 0 冒充。</p>
+ * 本地仓取非 FBN 台账，官方仓按站点最新快照和 Partner SKU 统计。</p>
  */
 @Service
 public class PartnerSkuQuantityService
@@ -36,11 +34,22 @@ public class PartnerSkuQuantityService
 
     public PartnerSkuQuantityBreakdown breakdown(long mappingId)
     {
+        return breakdown(mappingId, null);
+    }
+
+    public PartnerSkuQuantityBreakdown breakdown(long mappingId, String requestedSite)
+    {
         if (mappingId <= 0) throw new IllegalArgumentException("Partner SKU 映射 id 必须为正数");
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT partner_sku,sku_id,site_code FROM md_partner_sku WHERE id=?", mappingId);
         if (rows.isEmpty()) throw new IllegalArgumentException("Partner SKU 映射不存在: id=" + mappingId);
         String siteCode = (String) rows.get(0).get("site_code");
+        if ("SHARED".equals(siteCode)) {
+            siteCode = requestedSite == null || requestedSite.isBlank()
+                    ? guard.allowedSiteCodes().stream().filter(List.of("AE","SA")::contains).findFirst().orElse("AE")
+                    : MasterDataRules.siteCode("siteCode", requestedSite);
+            if (!List.of("AE","SA").contains(siteCode)) throw new IllegalArgumentException("请选择 AE 或 SA");
+        }
         guard.requireSite(siteCode); // 服务端站点闸门，不信任前端
         long skuId = ((Number) rows.get(0).get("sku_id")).longValue();
         String partnerSku = (String) rows.get(0).get("partner_sku");
@@ -49,11 +58,11 @@ public class PartnerSkuQuantityService
         String skuCode = skuCodes.isEmpty() ? null : skuCodes.get(0);
 
         int shared = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM md_partner_sku WHERE sku_id=? AND site_code=? AND business_model='noon'",
+                "SELECT COUNT(*) FROM md_partner_sku WHERE sku_id=? AND ? IN (site_code, CASE WHEN site_code='SHARED' THEN 'AE' END, CASE WHEN site_code='SHARED' THEN 'SA' END) AND business_model='noon'",
                 Integer.class, skuId, siteCode);
         String scopeNote = shared > 1
                 ? "本站点有 " + shared + " 条 Partner SKU 映射到同一系统 SKU（" + skuCode
-                        + "）。采购与库存仅按系统 SKU 记账、无法归属到单条映射，以下为该站点 + 系统 SKU 汇总，非本映射独有。"
+                        + "）。采购、运输和本地库存按系统 SKU 汇总，非本映射独有。官方仓按 Partner SKU 查询。"
                 : "口径：站点 " + siteCode + " + 系统 SKU " + skuCode
                         + "；本站点当前仅此一条映射，汇总即本映射对应商品。";
 
@@ -74,12 +83,9 @@ public class PartnerSkuQuantityService
         stages.add(purchasing(skuId, siteCode));
         stages.add(firstLegInTransit(skuId, siteCode));
         stages.add(inTransit(skuId, siteCode));
-        stages.add(warehouseAvailable(skuId, siteCode, true));
-        stages.add(warehouseAvailable(skuId, siteCode, false));
+        stages.add(localAvailable(skuId, siteCode));
 
         List<PendingStage> pending = new ArrayList<>();
-        pending.add(new PendingStage("NOON_FBN_LIVE", "Noon 官方仓实时库存",
-                "上方 FBN 仓可用为系统内部四态台账，不等同平台库存。"));
         Long shortage=jdbc.queryForObject("SELECT COALESCE(SUM(ai.qty_shipped-ai.qty_received),0) "
                 + "FROM log_asn_item ai JOIN log_asn a ON a.id=ai.asn_id WHERE a.site_code=? AND ai.sku_id=? "
                 + "AND a.status='RECEIVED' AND ai.qty_shipped>ai.qty_received",Long.class,siteCode,skuId);
@@ -87,7 +93,7 @@ public class PartnerSkuQuantityService
                 shortage+" 件未被官方仓登记实收，请核对送仓单；该数量不再计入送仓中。"));
 
         return new PartnerSkuQuantityBreakdown(
-                siteCode, skuId, skuCode, partnerSku, shared, scopeNote, stages, pending);
+                siteCode, skuId, skuCode, partnerSku, shared, scopeNote, stages, pending, officialStock(siteCode, partnerSku));
     }
 
     private StageQuantity purchasing(long skuId, String siteCode)
@@ -141,17 +147,31 @@ public class PartnerSkuQuantityService
                 "log_asn_item.qty_shipped − qty_received，仅 ASN SEALED；DRAFT 未发运、RECEIVED 已收完");
     }
 
-    private StageQuantity warehouseAvailable(long skuId, String siteCode, boolean fbn)
+    private PartnerSkuQuantityBreakdown.OfficialStock officialStock(String siteCode, String partnerSku)
+    {
+        // 先确定本站最新一批，再查该商品，避免把旧批次的数量当作当前库存。
+        String sql = """
+                SELECT r.captured_at, SUM(f.saleable) AS saleable, SUM(f.non_saleable) AS non_saleable
+                FROM (SELECT site_code, captured_at FROM noon_fbn_sync_run
+                      WHERE site_code=? ORDER BY captured_at DESC,id DESC LIMIT 1) r
+                LEFT JOIN noon_fbn_inventory_snapshot f ON f.site_code=r.site_code
+                    AND f.captured_at=r.captured_at AND TRIM(f.partner_sku)=?
+                GROUP BY r.captured_at
+                """;
+        return jdbc.query(sql, (rs, i) -> new PartnerSkuQuantityBreakdown.OfficialStock(
+                rs.getTimestamp("captured_at").toLocalDateTime(),
+                rs.getObject("saleable", Long.class), rs.getObject("non_saleable", Long.class)),
+                siteCode, partnerSku.trim()).stream().findFirst().orElse(null);
+    }
+
+    private StageQuantity localAvailable(long skuId, String siteCode)
     {
         String sql = "SELECT w.id AS doc_id,w.warehouse_name AS doc_no,l.qty_available AS qty "
                 + "FROM inv_stock_ledger l JOIN md_warehouse w ON w.id=l.warehouse_id "
-                + "WHERE l.sku_id=? AND l.site_code=? AND w.site_code=? AND w.is_fbn=? "
+                + "WHERE l.sku_id=? AND l.site_code=? AND w.site_code=? AND w.is_fbn=0 "
                 + "AND l.qty_available>0 ORDER BY w.id";
-        List<Map<String, Object>> rows = jdbc.queryForList(sql, skuId, siteCode, siteCode, fbn ? 1 : 0);
-        return stage(fbn ? "FBN_AVAILABLE" : "LOCAL_AVAILABLE",
-                fbn ? "FBN 仓可用" : "本地仓可用（非 FBN）", rows,
-                fbn ? "inv_stock_ledger.qty_available（is_fbn=1，系统内部台账）"
-                        : "inv_stock_ledger.qty_available（is_fbn=0，不计入 FBN 阶段）");
+        return stage("LOCAL_AVAILABLE", "本地仓可用", jdbc.queryForList(sql, skuId, siteCode, siteCode),
+                "系统非 FBN 仓可用库存");
     }
 
     private StageQuantity stage(String code, String label, List<Map<String, Object>> rows, String source)

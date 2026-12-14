@@ -70,6 +70,8 @@ public class PartnerSkuService
         PartnerSkuQuery query = q == null ? new PartnerSkuQuery(null, null, null, null) : q;
         List<String> sites = MasterDataRules.intersectSites(MasterDataRules.sites(siteCode, guard), query.siteCode());
         if (sites.isEmpty()) return PageResult.empty();
+        sites = new ArrayList<>(sites);
+        if (sites.contains("AE") || sites.contains("SA")) sites.add("SHARED");
 
         StringBuilder where = new StringBuilder(" WHERE p.site_code IN (")
                 .append(MasterDataRules.placeholders(sites.size())).append(")");
@@ -112,21 +114,22 @@ public class PartnerSkuService
     public PartnerSkuRow get(long id)
     {
         PartnerSkuRow row = requireExisting(id);
-        guard.requireSite(row.siteCode());
+        if ("SHARED".equals(row.siteCode())) {
+            if (guard.allowedSiteCodes().stream().noneMatch(List.of("AE", "SA")::contains))
+                guard.requireSite("AE");
+        } else guard.requireSite(row.siteCode());
         return row;
     }
 
     @Transactional(rollbackFor = Exception.class)
     public long save(PartnerSkuInput in)
     {
-        String siteCode = MasterDataRules.siteCode("siteCode", in.siteCode());
-        guard.requireSite(siteCode);
-        requireActiveSite(siteCode);
+        String siteCode = mappingScope(in);
         String partnerSku = MasterDataRules.required("partnerSku", in.partnerSku(), 128);
         MasterDataRules.requiredId("skuId", in.skuId());
         requireActiveSku(in.skuId());
         String businessModel = businessModel(in.businessModel());
-        String offerCode = MasterDataRules.optional("offerCode", in.offerCode(), 128);
+        String offerCode = "SHARED".equals(siteCode) ? null : MasterDataRules.optional("offerCode", in.offerCode(), 128);
         String barcode = MasterDataRules.optional("barcode", in.barcode(), 128);
         String status = MasterDataRules.status(in.status());
         long id;
@@ -154,7 +157,7 @@ public class PartnerSkuService
         catch (DuplicateKeyException e)
         {
             throw MasterDataRules.duplicate(e, "md_partner_sku", "uk_partner_sku",
-                    "同一站点/业务模式下 Partner SKU 已存在");
+                    "同一映射范围和业务模式下 Partner SKU 已存在");
         }
         audit.record(ENTITY, id, "INSERT", null, find(id));
         return id;
@@ -164,15 +167,13 @@ public class PartnerSkuService
     public long update(long id, PartnerSkuInput in)
     {
         PartnerSkuRow existing = lockExisting(id);
-        guard.requireSite(existing.siteCode());
-        String siteCode = MasterDataRules.siteCode("siteCode", in.siteCode());
-        guard.requireSite(siteCode);
-        requireActiveSite(siteCode);
+        requireWrite(existing.siteCode());
+        String siteCode = mappingScope(in);
         String partnerSku = MasterDataRules.required("partnerSku", in.partnerSku(), 128);
         MasterDataRules.requiredId("skuId", in.skuId());
         requireActiveSku(in.skuId());
         String businessModel = businessModel(in.businessModel());
-        String offerCode = MasterDataRules.optional("offerCode", in.offerCode(), 128);
+        String offerCode = "SHARED".equals(siteCode) ? null : MasterDataRules.optional("offerCode", in.offerCode(), 128);
         String barcode = MasterDataRules.optional("barcode", in.barcode(), 128);
         String status = MasterDataRules.status(in.status());
         try
@@ -186,7 +187,7 @@ public class PartnerSkuService
         catch (DuplicateKeyException e)
         {
             throw MasterDataRules.duplicate(e, "md_partner_sku", "uk_partner_sku",
-                    "同一站点/业务模式下 Partner SKU 已存在");
+                    "同一映射范围和业务模式下 Partner SKU 已存在");
         }
         audit.record(ENTITY, id, "UPDATE", existing, find(id));
         return id;
@@ -196,7 +197,7 @@ public class PartnerSkuService
     public void setStatus(long id, String status)
     {
         PartnerSkuRow existing = lockExisting(id);
-        guard.requireSite(existing.siteCode());
+        requireWrite(existing.siteCode());
         String normalized = MasterDataRules.status(status);
         int updated = jdbc.update("UPDATE md_partner_sku SET status=? WHERE id=? AND site_code=?",
                 normalized, id, existing.siteCode());
@@ -239,7 +240,34 @@ public class PartnerSkuService
             throw new IllegalArgumentException("skuId 对应的 SKU 已停用: " + skuId);
     }
 
-    /** 引用完整性：映射站点必须在 md_site 存在且 ACTIVE（授权之外再验主数据）。 */
+    private String mappingScope(PartnerSkuInput input)
+    {
+        boolean noon = "noon".equals(businessModel(input.businessModel()));
+        if ("SHARED".equals(input.siteCode())) {
+            if (!noon) throw new IllegalArgumentException("仅 noon 模式支持共用映射");
+            requireWrite("SHARED");
+            requireActiveSite("AE");
+            requireActiveSite("SA");
+            return "SHARED";
+        }
+        String site = MasterDataRules.siteCode("siteCode", input.siteCode());
+        guard.requireSite(site);
+        requireActiveSite(site);
+        if (noon && List.of("AE", "SA").contains(site)) {
+            requireWrite("SHARED");
+            return "SHARED";
+        }
+        return site;
+    }
+
+    private void requireWrite(String scope)
+    {
+        if ("SHARED".equals(scope)) {
+            guard.requireSite("AE");
+            guard.requireSite("SA");
+        } else guard.requireSite(scope);
+    }
+
     private void requireActiveSite(String siteCode)
     {
         List<String> statuses = jdbc.queryForList("SELECT status FROM md_site WHERE site_code=?",

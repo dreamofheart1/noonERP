@@ -55,9 +55,9 @@ public class PartnerSkuController
 
     @PreAuthorize("@ss.hasPermi('noon:masterdata:partnerSku:list')")
     @GetMapping("/{id}/quantity-breakdown")
-    public AjaxResult quantityBreakdown(@PathVariable long id)
+    public AjaxResult quantityBreakdown(@PathVariable long id, @RequestParam(required = false) String siteCode)
     {
-        PartnerSkuQuantityBreakdown breakdown = quantityService.breakdown(id);
+        PartnerSkuQuantityBreakdown breakdown = quantityService.breakdown(id, siteCode);
         return AjaxResult.success(breakdown);
     }
 

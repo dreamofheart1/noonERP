@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS noon_site_offer (
   currency VARCHAR(16),
   seller_status TINYINT(1),
   live_status TINYINT(1),
+  offer_issues JSON,
   synced_at DATETIME(3) NOT NULL,
   UNIQUE KEY uk_site_offer (site_code, partner_sku, business_model),
   KEY idx_site_offer_sku (sku_id)

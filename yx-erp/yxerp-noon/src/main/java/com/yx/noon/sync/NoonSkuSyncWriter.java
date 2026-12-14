@@ -42,7 +42,7 @@ public class NoonSkuSyncWriter
                 if (conflicts != null && conflicts > 0) throw new IllegalStateException("商品 " + offer.partnerSku() + " 的平台 SKU 不一致，请先核对");
             }
             long skuId = upsertSku(offer, counters);
-            upsertMapping(siteCode, offer, skuId, counters);
+            upsertMapping(List.of("AE", "SA").contains(siteCode) ? "SHARED" : siteCode, offer, skuId, counters);
             upsertSiteOffer(siteCode, offer, skuId);
         }
         return counters;
@@ -116,12 +116,12 @@ public class NoonSkuSyncWriter
                 ps.setString(1, offer.partnerSku());
                 ps.setLong(2, skuId);
                 ps.setString(3, siteCode);
-                ps.setString(4, value(offer.offerCode()));
+                ps.setString(4, null);
                 ps.setString(5, value(barcode(offer)));
                 ps.setString(6, value(offer.noonSku()));
                 ps.setString(7, value(offer.imageUrl()));
-                ps.setObject(8, offer.liveStatus());
-                ps.setString(9, offer.issuesJson() == null ? "[]" : offer.issuesJson());
+                ps.setObject(8, null);
+                ps.setString(9, null);
                 ps.setTimestamp(10, syncedAt);
                 return ps;
             }, keys);
@@ -136,11 +136,9 @@ public class NoonSkuSyncWriter
         if (((Number) rows.get(0).get("sku_id")).longValue() != skuId)
             throw new IllegalStateException("商品 " + offer.partnerSku() + " 已关联其他系统 SKU，请先核对");
         Map<String, Object> before = findMapping(id);
-        jdbc.update("UPDATE md_partner_sku SET sku_id=?,offer_code=?,barcode=?,noon_sku=?,"
-                        + "image_url=COALESCE(?,image_url),live_status=COALESCE(?,live_status),offer_issues=?,synced_at=? WHERE id=? AND site_code=?",
-                skuId, value(offer.offerCode()), value(barcode(offer)), value(offer.noonSku()),
-                value(offer.imageUrl()), offer.liveStatus(), offer.issuesJson() == null ? "[]" : offer.issuesJson(),
-                syncedAt, id, siteCode);
+        jdbc.update("UPDATE md_partner_sku SET barcode=COALESCE(?,barcode),noon_sku=COALESCE(?,noon_sku),"
+                        + "image_url=COALESCE(?,image_url),synced_at=? WHERE id=? AND site_code=?",
+                value(barcode(offer)), value(offer.noonSku()), value(offer.imageUrl()), syncedAt, id, siteCode);
         audit.record("PARTNER_SKU", id, "UPDATE", before, findMapping(id));
         counters.mappingUpdated++;
     }
@@ -148,10 +146,10 @@ public class NoonSkuSyncWriter
     private void upsertSiteOffer(String site, NoonOfferInfo offer, long skuId)
     {
         java.math.BigDecimal price = offer.priceAmount() == null ? null : new java.math.BigDecimal(offer.priceAmount());
-        int updated = jdbc.update("UPDATE noon_site_offer SET sku_id=?,offer_code=?,price=?,currency=?,seller_status=?,live_status=?,synced_at=? WHERE site_code=? AND partner_sku=? AND business_model='noon'",
-                skuId, value(offer.offerCode()), price, value(offer.currency()), offer.isActive(), offer.liveStatus(), Timestamp.valueOf(LocalDateTime.now()), site, offer.partnerSku());
-        if (updated == 0) jdbc.update("INSERT INTO noon_site_offer(site_code,partner_sku,business_model,sku_id,offer_code,price,currency,seller_status,live_status,synced_at) VALUES(?,?,'noon',?,?,?,?,?,?,?)",
-                site, offer.partnerSku(), skuId, value(offer.offerCode()), price, value(offer.currency()), offer.isActive(), offer.liveStatus(), Timestamp.valueOf(LocalDateTime.now()));
+        int updated = jdbc.update("UPDATE noon_site_offer SET sku_id=?,offer_code=?,price=?,currency=?,seller_status=?,live_status=?,offer_issues=?,synced_at=? WHERE site_code=? AND partner_sku=? AND business_model='noon'",
+                skuId, value(offer.offerCode()), price, value(offer.currency()), offer.isActive(), offer.liveStatus(), offer.issuesJson(), Timestamp.valueOf(LocalDateTime.now()), site, offer.partnerSku());
+        if (updated == 0) jdbc.update("INSERT INTO noon_site_offer(site_code,partner_sku,business_model,sku_id,offer_code,price,currency,seller_status,live_status,offer_issues,synced_at) VALUES(?,?,'noon',?,?,?,?,?,?,?,?)",
+                site, offer.partnerSku(), skuId, value(offer.offerCode()), price, value(offer.currency()), offer.isActive(), offer.liveStatus(), offer.issuesJson(), Timestamp.valueOf(LocalDateTime.now()));
     }
 
     /** 条码优先取平台 partner_barcode，缺失时退回 Noon SKU；不得写入空串冒充。 */

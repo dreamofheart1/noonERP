@@ -39,7 +39,7 @@ public class NoonRtvService {
         for (var image : jdbc.queryForList("""
                 SELECT p.partner_sku,COALESCE(NULLIF(p.image_url,''),s.image_url) AS image_url
                 FROM md_partner_sku p LEFT JOIN md_sku s ON s.id=p.sku_id
-                WHERE p.site_code=? AND p.business_model='noon'
+                WHERE ? IN (p.site_code, CASE WHEN p.site_code='SHARED' THEN 'AE' END, CASE WHEN p.site_code='SHARED' THEN 'SA' END) AND p.business_model='noon'
                 """, site)) {
             if (image.get("image_url") != null) images.put(image.get("partner_sku").toString(), image.get("image_url").toString());
         }

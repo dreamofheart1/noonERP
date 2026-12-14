@@ -17,7 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * SKU 主数据（md_sku）。SKU 是跨站共享主数据，权限按 Codex 审核 5 整改：
  * list/get 要求至少 1 个授权站点（登录不等于业务授权，空授权拒绝；siteCode 参数忽略）；
- * save/update/setStatus 仅超管。
+ * save/update/setStatus/delete 仅超管。
  */
 @Service
 public class SkuService
@@ -191,6 +191,35 @@ public class SkuService
         }
         audit.record(ENTITY, id, "UPDATE", before, find(id));
         return id;
+    }
+
+    /** 跨站检查所有业务引用，包括停用映射、草稿和历史单据。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void delete(long id)
+    {
+        guard.requireAdministrator();
+        SkuRow before = lockExisting(id);
+        int deleted = jdbc.update("""
+                DELETE FROM md_sku WHERE id=?
+                  AND NOT EXISTS (SELECT 1 FROM md_partner_sku WHERE sku_id=md_sku.id)
+                  AND NOT EXISTS (SELECT 1 FROM noon_site_offer WHERE sku_id=md_sku.id)
+                  AND NOT EXISTS (SELECT 1 FROM pur_order_item WHERE sku_id=md_sku.id)
+                  AND NOT EXISTS (SELECT 1 FROM inv_batch WHERE sku_id=md_sku.id)
+                  AND NOT EXISTS (SELECT 1 FROM inv_batch_consumption WHERE sku_id=md_sku.id)
+                  AND NOT EXISTS (SELECT 1 FROM inv_inbound_item WHERE sku_id=md_sku.id)
+                  AND NOT EXISTS (SELECT 1 FROM inv_stock_ledger WHERE sku_id=md_sku.id)
+                  AND NOT EXISTS (SELECT 1 FROM inv_stock_move WHERE sku_id=md_sku.id)
+                  AND NOT EXISTS (SELECT 1 FROM inv_stocktake_item WHERE sku_id=md_sku.id)
+                  AND NOT EXISTS (SELECT 1 FROM inv_transfer_item WHERE sku_id=md_sku.id)
+                  AND NOT EXISTS (SELECT 1 FROM log_asn_item WHERE sku_id=md_sku.id)
+                  AND NOT EXISTS (SELECT 1 FROM noon_opening_proposal WHERE sku_id=md_sku.id)
+                  AND NOT EXISTS (SELECT 1 FROM sal_order WHERE sku_id=md_sku.id)
+                  AND NOT EXISTS (SELECT 1 FROM sal_order_item WHERE sku_id=md_sku.id)
+                  AND NOT EXISTS (SELECT 1 FROM sal_return WHERE sku_id=md_sku.id)
+                """, id);
+        if (deleted != 1)
+            throw new IllegalArgumentException("该 SKU 已关联商品映射、Offer 或业务记录，不能删除，请使用停用。");
+        audit.record(ENTITY, id, "DELETE", before, null);
     }
 
     @Transactional(rollbackFor = Exception.class)

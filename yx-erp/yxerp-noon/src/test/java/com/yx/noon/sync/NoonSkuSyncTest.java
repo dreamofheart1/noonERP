@@ -49,7 +49,7 @@ class NoonSkuSyncTest
                 + "constraint uk_partner_sku unique(partner_sku, site_code, business_model))");
         jdbc.execute("create table noon_site_offer (id bigint auto_increment primary key, site_code varchar(16) not null, "
                 + "partner_sku varchar(128) not null, business_model varchar(24) not null, sku_id bigint not null, "
-                + "offer_code varchar(128), price decimal(18,4), currency varchar(16), seller_status boolean, live_status boolean, synced_at timestamp(3), "
+                + "offer_code varchar(128), price decimal(18,4), currency varchar(16), seller_status boolean, live_status boolean, offer_issues varchar(4000), synced_at timestamp(3), "
                 + "unique(site_code,partner_sku,business_model))");
         jdbc.execute("create table noon_m2_audit_log (id bigint auto_increment primary key, "
                 + "entity_type varchar(32) not null, entity_id bigint not null, action varchar(16) not null, "
@@ -112,11 +112,11 @@ class NoonSkuSyncTest
         assertEquals("HS1", jdbc.queryForObject("select hs_code from md_sku where id=?", String.class, skuId));
         assertEquals("https://img.noon.test/2.jpg", jdbc.queryForObject("select image_url from md_sku where id=?", String.class, skuId));
 
-        assertEquals("offer-2", jdbc.queryForObject("select offer_code from md_partner_sku where id=?", String.class, 1));
+        assertEquals("offer-2", jdbc.queryForObject("select offer_code from noon_site_offer where id=?", String.class, 1));
         assertEquals("Z111A-1", jdbc.queryForObject("select noon_sku from md_partner_sku where id=?", String.class, 1));
         assertEquals("https://img.noon.test/2.jpg", jdbc.queryForObject("select image_url from md_partner_sku where id=?", String.class, 1));
-        assertEquals(Boolean.FALSE, jdbc.queryForObject("select live_status from md_partner_sku where id=?", Boolean.class, 1));
-        assertTrue(jdbc.queryForObject("select offer_issues from md_partner_sku where id=?", String.class, 1)
+        assertEquals(Boolean.FALSE, jdbc.queryForObject("select live_status from noon_site_offer where id=?", Boolean.class, 1));
+        assertTrue(jdbc.queryForObject("select offer_issues from noon_site_offer where id=?", String.class, 1)
                 .contains("Stock Issues"));
         assertNotNull(jdbc.queryForObject("select synced_at from md_partner_sku where id=?", Object.class, 1));
 
@@ -139,7 +139,7 @@ class NoonSkuSyncTest
         writer.persist("SA", List.of(new NoonOfferInfo("S1", "N1", null, "商品", "品牌", "same", null, false, "[]", "25.99", "SAR", null)));
         assertEquals(1, jdbc.queryForObject("select count(*) from md_sku", Integer.class));
         assertEquals(2, jdbc.queryForObject("select count(*) from noon_site_offer", Integer.class));
-        assertEquals(2, jdbc.queryForObject("select count(*) from md_partner_sku", Integer.class));
+        assertEquals(1, jdbc.queryForObject("select count(*) from md_partner_sku", Integer.class));
         assertEquals("SAR", jdbc.queryForObject("select currency from noon_site_offer where site_code='SA'", String.class));
         assertEquals(new java.math.BigDecimal("25.9900"), jdbc.queryForObject("select price from noon_site_offer where site_code='SA'", java.math.BigDecimal.class));
         assertNull(jdbc.queryForObject("select seller_status from noon_site_offer where site_code='SA'", Boolean.class));

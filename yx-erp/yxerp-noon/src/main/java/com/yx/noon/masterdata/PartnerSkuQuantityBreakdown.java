@@ -8,6 +8,8 @@ import java.util.List;
  */
 public record PartnerSkuQuantityBreakdown(String siteCode, long skuId, String skuCode, String partnerSku,
                                           int sharedMappingCount, String scopeNote,
-                                          List<StageQuantity> stages, List<PendingStage> pendingStages)
+                                          List<StageQuantity> stages, List<PendingStage> pendingStages, OfficialStock officialStock)
 {
+    /** 无快照时整个对象为空；缺少本商品时保留快照时间，不推定库存为零。 */
+    public record OfficialStock(java.time.LocalDateTime capturedAt, Long saleable, Long nonSaleable) {}
 }

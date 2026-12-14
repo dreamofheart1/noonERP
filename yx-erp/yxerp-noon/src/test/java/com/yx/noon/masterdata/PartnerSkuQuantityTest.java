@@ -73,6 +73,12 @@ class PartnerSkuQuantityTest
                 + "warehouse_id bigint not null, site_code varchar(16) not null, qty_available int not null default 0)");
 
         jdbc.update("insert into md_sku(id,sku_code) values (1,'SKU-A'), (2,'SKU-B')");
+        jdbc.execute("create table noon_fbn_sync_run(id bigint,site_code varchar,captured_at timestamp)");
+        jdbc.execute("create table noon_fbn_inventory_snapshot(site_code varchar,captured_at timestamp,partner_sku varchar,saleable int,non_saleable int)");
+        jdbc.update("insert into noon_fbn_sync_run values(1,'AE','2026-05-01'),(2,'AE','2026-05-02'),(3,'SA','2026-05-03')");
+        jdbc.update("insert into noon_fbn_inventory_snapshot values ('AE','2026-05-01','NM000003',30,1),"
+                + "('AE','2026-05-02',' NM000003',4,1),('AE','2026-05-02','NM000003',3,2),"
+                + "('SA','2026-05-03','NM000003',9,0),('SA','2026-05-03','SA-001',12,1)");
         // 同站点两条映射指向同一 SKU；另一站点一条映射
         jdbc.update("insert into md_partner_sku(id,partner_sku,sku_id,site_code) values "
                 + "(1,'NM000003',1,'AE'), (2,'YXSS000195',1,'AE'), (3,'SA-001',2,'SA')");
@@ -130,14 +136,25 @@ class PartnerSkuQuantityTest
 
         assertEquals(18, qty(b, "PURCHASING"));   // 采购确认后计全部数量，收货不移出采购中
         assertEquals(3, qty(b, "IN_TRANSIT"));   // 4-1，DRAFT/RECEIVED 不计
-        assertEquals(6, qty(b, "FBN_AVAILABLE"));
+        assertEquals(7L, b.officialStock().saleable());
+        assertEquals(3L, b.officialStock().nonSaleable());
         assertEquals(2, qty(b, "LOCAL_AVAILABLE"));
         assertEquals(2, b.stages().stream().filter(s -> s.stage().equals("PURCHASING"))
                 .findFirst().orElseThrow().docs().size());
 
-        assertEquals(1, b.pendingStages().size());
-        assertEquals("NOON_FBN_LIVE", b.pendingStages().get(0).stage());
-        assertTrue(b.pendingStages().get(0).reason().contains("系统内部四态台账"));
+        assertTrue(b.pendingStages().isEmpty());
+    }
+
+    @Test
+    void sharedMappingSeparatesSitesAndDoesNotReuseStaleStock()
+    {
+        jdbc.update("update md_partner_sku set site_code='SHARED' where id=1");
+        assertEquals(9L, service.breakdown(1,"SA").officialStock().saleable());
+        assertEquals(0L, service.breakdown(1,"SA").officialStock().nonSaleable());
+        jdbc.update("insert into noon_fbn_sync_run values(4,'AE','2026-05-04')");
+        assertEquals(null, service.breakdown(1,"AE").officialStock().saleable());
+        jdbc.update("delete from noon_fbn_sync_run where site_code='AE'");
+        assertEquals(null, service.breakdown(1,"AE").officialStock());
     }
 
     @Test
@@ -180,7 +197,7 @@ class PartnerSkuQuantityTest
         assertEquals("SA", sa.siteCode());
         assertEquals(0, qty(sa, "PURCHASING"));
         assertEquals(0, qty(sa, "IN_TRANSIT"));
-        assertEquals(5, qty(sa, "FBN_AVAILABLE")); // 不串到 AE 仓
+        assertEquals(12L, sa.officialStock().saleable()); // 不串到 AE 仓
 
         loginAs(2L); // 仅 SA 授权
         assertThrows(AccessDeniedException.class, () -> service.breakdown(1));

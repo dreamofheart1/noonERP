@@ -46,3 +46,7 @@ export function listSpuOptions() { return request({ url: BASE + '/spu-options', 
 export function assignSpu(data) { return request({ url: BASE + '/spu-assign', method: 'post', data }) }
 export function updateGroupSort(data) { return request({ url: BASE + '/groups-sort', method: 'post', data }) }
 export function unassignSpu(ids) { return request({ url: BASE + '/spu-unassign', method: 'post', data: ids }) }
+
+export function deleteSku(id) {
+  return request({ url: BASE + '/' + id + '/delete', method: 'post' })
+}

@@ -706,7 +706,7 @@ public class AsnService
             DirectAvailability available = availability(qtyReceived,
                     directShippedQtyNoLock(item.id()), inboundReceivedQtyNoLock(item.id()));
             if (available.avail() <= 0) continue;
-            List<String> partners=jdbc.queryForList("SELECT DISTINCT partner_sku FROM md_partner_sku WHERE site_code=? AND sku_id=? AND business_model='noon' AND status='ACTIVE'",String.class,site,item.skuId());
+            List<String> partners=jdbc.queryForList("SELECT DISTINCT partner_sku FROM md_partner_sku WHERE ? IN (site_code, CASE WHEN site_code='SHARED' THEN 'AE' END, CASE WHEN site_code='SHARED' THEN 'SA' END) AND sku_id=? AND business_model='noon' AND status='ACTIVE'",String.class,site,item.skuId());
             rows.add(new AsnAvailableItem(item.id(), item.purOrderId(), item.orderNo(), item.skuId(),
                     available.received(), available.shipped(), available.inbound(), available.avail(),
                     jdbc.queryForObject("SELECT sku_code FROM md_sku WHERE id=?",String.class,item.skuId()),partners.size()==1 ? partners.get(0) : null,

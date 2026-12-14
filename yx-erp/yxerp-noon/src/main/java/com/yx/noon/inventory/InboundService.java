@@ -356,7 +356,7 @@ public class InboundService
         String from = """
                  FROM noon_inventory_book b
                  JOIN JSON_TABLE(JSON_KEYS(b.quantities), '$[*]' COLUMNS (partner_sku VARCHAR(256) PATH '$')) j ON TRUE
-                 LEFT JOIN md_partner_sku p ON p.site_code=b.site_code AND p.business_model='noon'
+                 LEFT JOIN md_partner_sku p ON (p.site_code=b.site_code OR (p.site_code='SHARED' AND b.site_code IN ('AE','SA'))) AND p.business_model='noon'
                     AND BINARY p.partner_sku=BINARY j.partner_sku
                  LEFT JOIN md_sku s ON s.id=p.sku_id
                  WHERE b.book_id=? AND b.site_code=? AND
