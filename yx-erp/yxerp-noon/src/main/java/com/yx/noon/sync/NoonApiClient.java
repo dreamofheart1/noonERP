@@ -236,7 +236,7 @@ public class NoonApiClient
         return out.toArray(String[]::new);
     }
 
-    private byte[] download(String url)
+    byte[] download(String url)
     {
         HttpRequest request = HttpRequest.newBuilder(URI.create(url))
                 .header("User-Agent", properties.getUserAgent())

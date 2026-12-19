@@ -58,6 +58,44 @@ public class InventoryBookService {
         return id;
     }
 
+    @Transactional(readOnly = true)
+    public byte[] differences(long id, long snapshotId) throws java.io.IOException {
+        var data=book(id,false);
+        return InventoryDifferenceReport.export(jdbc,data,snapshotId,asOf(data,snapshotId));
+    }
+
+    @Transactional(readOnly = true)
+    public Object losses(long id,long snapshotId) throws JsonProcessingException {
+        var data=book(id,false);
+        var plan=asOf(data,snapshotId);
+        var summary=BookMovements.losses(jdbc,data,snapshotId);
+        Map<String,Integer> expected=new TreeMap<>();
+        Map<String,String> keys=new HashMap<>();
+        jdbc.query("""
+                SELECT TRIM(p.partner_sku),s.sku_code FROM md_partner_sku p JOIN md_sku s ON s.id=p.sku_id
+                WHERE p.site_code IN ('SHARED',?) AND p.business_model='noon'
+                """,r->{keys.put(r.getString(1),r.getString(2));},data.get("site_code"));
+        plan.quantities().forEach((sku,q)->expected.merge(keys.getOrDefault(sku,sku),q,Integer::sum));
+        return Map.of("items",summary.items(),"note",summary.note()+" 计算待核 "+plan.issues().size()+" 项。","expected",expected);
+    }
+
+    InventoryBookInitializationPlanner.Plan asOf(Map<String,Object> data,long run) throws JsonProcessingException {
+        String site=data.get("site_code").toString();
+        var times=jdbc.queryForList("SELECT captured_at FROM noon_fbn_sync_run WHERE site_code=? AND id=?",java.sql.Timestamp.class,site,run);
+        if(times.size()!=1) throw new IllegalArgumentException("找不到本站点快照");
+        Instant end=times.get(0).toLocalDateTime().atZone(ZoneId.of("Asia/Shanghai")).toInstant();
+        boolean zero="ZERO".equals(data.get("opening_mode"));
+        Instant start=zero?null:Instant.parse(data.get("opening_at").toString());
+        if(start!=null && start.isAfter(end)) throw new IllegalArgumentException("请选择建仓起点之后的快照");
+        Map<String,Integer> opening=zero?Map.of():json.readValue(data.get("opening_quantities").toString(),new TypeReference<>() {});
+        var plan=planner.replay(site,start,opening,end);
+        if(!Boolean.TRUE.equals(data.get("include_rtv")) && !(data.get("include_rtv") instanceof Number n && n.intValue()==1)) return plan;
+        var result=InventoryBookReplay.calculate(plan.quantities(),start,end,rtv.events(site));
+        var events=new ArrayList<>(plan.events());
+        events.addAll(result.events());
+        return new InventoryBookInitializationPlanner.Plan(start,end,result.quantities(),events,plan.issues());
+    }
+
     private Map<String,Object> book(long id, boolean lock) {
         var rows = jdbc.queryForList("""
                 SELECT b.*,w.status AS warehouse_status FROM noon_inventory_book b
@@ -138,10 +176,13 @@ public class InventoryBookService {
         // a separate inventory movement documents the return.
         var remaining = old.entrySet().iterator();
         int retainedSales = 0;
+        var beforeOpening = plan.start()==null ? Set.<String>of() : new HashSet<>(jdbc.queryForList(
+                "SELECT item_nr FROM noon_fbn_movement WHERE site_code=? AND transaction_type='Customer Shipment' AND posted_date<=?",
+                String.class,site,plan.start().atZone(BookMovements.zone(site)).toLocalDate()));
         while (remaining.hasNext()) {
             var entry = remaining.next();
             var event = entry.getValue();
-            if ("SALE".equals(event.type()) && !replacementKeys.contains(entry.getKey())) {
+            if ("SALE".equals(event.type()) && !beforeOpening.contains(event.id()) && !replacementKeys.contains(entry.getKey())) {
                 quantities.merge(event.sku(), event.change(), Math::addExact);
                 remaining.remove();
                 retainedSales++;

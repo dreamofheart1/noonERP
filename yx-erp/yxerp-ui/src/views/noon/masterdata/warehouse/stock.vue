@@ -33,7 +33,19 @@
       <el-form-item label="商品"><el-input v-model="query.keyword" placeholder="SKU 或商品名称" clearable @keyup.enter="search" /></el-form-item>
       <el-form-item><el-button type="primary" icon="Search" @click="search">搜索</el-button><el-button icon="Refresh" @click="reset">重置</el-button></el-form-item>
       <el-form-item v-if="isNoonReceived"><el-button :type="onlyDifferences ? 'primary' : 'default'" :disabled="!selectedRunId || snapshotLoadingValues || !snapshotReady" @click="toggleDifferences">{{ onlyDifferences ? '显示全部' : '只看差异' }}</el-button></el-form-item>
+      <el-form-item v-if="lossData">
+        <el-select v-model="reasonFilter" style="width:160px" clearable placeholder="全部原因" @change="search">
+          <el-option label="有丢失记录" value="lost"/>
+          <el-option label="有未解释差异" value="unknown"/>
+        </el-select>
+      </el-form-item>
+      <el-form-item v-if="book && isNoonReceived">
+        <el-button v-hasPermi="['noon:inventory:ledger:list']" icon="Download" :loading="exporting"
+          :disabled="!selectedRunId || snapshotLoadingValues || !snapshotReady || !!updatingStock || loading"
+          title="按所选快照导出整仓差异和单据明细，不受搜索和分页影响" @click="exportDifferences">下载差异报告</el-button>
+      </el-form-item>
     </el-form>
+    <el-alert v-if="lossData" :title="lossData.note + ' 未解释差异 = 快照时应有量 − 快照合计 − 净丢失，仅供核查。'" type="info" :closable="false" />
     <el-table v-loading="loading" :data="rows" border>
       <el-table-column label="图片" width="95" align="center"><template #default="{ row }"><el-image v-if="row.imageUrl" :src="row.imageUrl" :preview-src-list="[row.imageUrl]" preview-teleported fit="contain" style="width:60px;height:60px"><template #error>暂无图片</template></el-image><span v-else>暂无图片</span></template></el-table-column>
       <el-table-column label="SKU" min-width="160" show-overflow-tooltip><template #default="{ row }">{{ row.skuCode }} <el-tag v-if="row.snapshotOnly" size="small" type="warning">仓库无记录</el-tag><el-tag v-if="row.unmapped" size="small" type="warning">编码待匹配</el-tag></template></el-table-column>
@@ -45,6 +57,14 @@
       <el-table-column v-if="isNoonReceived" label="所选快照合计" width="130" align="center">
         <template #default="{ row }">{{ snapshotQuantities.get(row.skuCode) ?? (snapshotReady ? 0 : '—') }}</template>
       </el-table-column>
+      <template v-if="lossData">
+        <el-table-column label="快照时应有量" prop="expected" width="125" align="center"/>
+        <el-table-column label="库存差异" prop="difference" width="98" align="center"/>
+        <el-table-column label="累计丢失" prop="lost" width="98" align="center"/>
+        <el-table-column label="累计找回" prop="found" width="98" align="center"/>
+        <el-table-column label="净丢失" prop="netLoss" width="94" align="center"/>
+        <el-table-column label="未解释差异" prop="unknown" width="115" align="center"/>
+      </template>
     </el-table>
     <pagination v-show="total > 0" :total="total" v-model:page="query.pageNum" v-model:limit="query.limit" @update:limit="query.pageNum = 1" @pagination="loadStock" />
     <el-dialog v-model="snapshotVisible" title="库存快照详情" width="85%" destroy-on-close>
@@ -62,6 +82,7 @@
   </div>
 </template>
 <script setup name="WarehouseStockDetail">
+import request, { download } from '@/utils/request'
 import { useRoute, useRouter } from 'vue-router'
 import { bookApi, getWarehouse } from '@/api/noon/masterdata/warehouse'
 import { listWarehouseStock, listWarehouseOpeningSources } from '@/api/noon/inventory/ledger'
@@ -72,6 +93,20 @@ const router = useRouter()
 const { proxy } = getCurrentInstance()
 const warehouse = ref(null)
 const book = ref(null)
+const exporting = ref(false)
+const lossData = ref(null), reasonFilter = ref('')
+
+async function exportDifferences() {
+  if (exporting.value) return
+  exporting.value = true
+  try {
+    const id = book.value.book_id
+    await download(`/noon/inventory/books/${id}/differences.xlsx`, { snapshotId: selectedRunId.value },
+      `Noon-FBN-${warehouse.value.siteCode}-${id}-snapshot-${selectedRunId.value}.xlsx`, { timeout: 90000 })
+  } finally {
+    exporting.value = false
+  }
+}
 const updatingStock = ref(null)
 async function runStockCalculation(recalculate) {
   const current = book.value
@@ -83,7 +118,8 @@ async function runStockCalculation(recalculate) {
     else await bookApi.update(current.book_id)
     const { data } = await bookApi.list(warehouse.value.siteCode)
     book.value = data.find(row => row.book_id === current.book_id)
-    await loadStock()
+    if (selectedRunId.value) await loadSelectedSnapshot()
+    else await loadStock()
     if (book.value?.issue_count) proxy.$modal.msgWarning(`库存已更新，有 ${book.value.issue_count} 项待核对`)
     else proxy.$modal.msgSuccess('库存已更新')
   } finally { updatingStock.value = null }
@@ -124,6 +160,7 @@ async function loadSelectedSnapshot() {
   const runId = selectedRunId.value
   snapshotQuantities.value = new Map()
   snapshotItems.value = new Map()
+  lossData.value = null
   snapshotReady.value = false
   if (!runId) return
   snapshotLoadingValues.value = true
@@ -151,6 +188,14 @@ async function loadSelectedSnapshot() {
     offset += batch.length
     if (!batch.length) break
   } while (offset < total)
+  if (book.value && proxy.$auth.hasPermi('noon:inventory:ledger:list')) {
+    const { data } = await request({ url: `/noon/inventory/books/${book.value.book_id}/losses`, params: { snapshotId: runId } })
+    if (version !== latestSnapshotVersion) return
+    lossData.value = data
+    for (const skuCode of Object.keys({ ...data.items, ...data.expected })) {
+      if (!items.has(skuCode)) items.set(skuCode, { skuCode, qty: 0 })
+    }
+  }
   snapshotQuantities.value = quantities
   snapshotItems.value = items
   snapshotReady.value = true
@@ -204,7 +249,16 @@ async function loadStock() {
       count = Number(res.data?.total || 0)
       if (!batch.length) break
     } while (all.length < count)
-    allStockRows.value = buildInventoryRows(all, snapshotItems.value, query.keyword, onlyDifferences.value)
+    allStockRows.value = buildInventoryRows(all, snapshotItems.value, query.keyword, onlyDifferences.value && !lossData.value)
+    if (lossData.value) {
+      allStockRows.value = allStockRows.value.map(row => {
+        const { lost = 0, found = 0 } = lossData.value.items[row.skuCode] || {}
+        const expected = lossData.value.expected[row.skuCode] ?? 0
+        const difference = expected - (snapshotQuantities.value.get(row.skuCode) ?? 0)
+        const netLoss = lost - found
+        return { ...row, expected, difference, lost, found, netLoss, unknown: difference - netLoss }
+      }).filter(row => (!onlyDifferences.value || row.difference !== 0) && (!reasonFilter.value || row[reasonFilter.value] !== 0))
+    }
     total.value = allStockRows.value.length
     rows.value = allStockRows.value.slice((query.pageNum - 1) * query.limit, query.pageNum * query.limit)
   } finally { if (current === version) loading.value = false }
@@ -215,14 +269,16 @@ function toggleDifferences() {
   loadStock()
 }
 function search() { query.pageNum = 1; loadStock() }
-function reset() { query.keyword = ''; search() }
+function reset() { reasonFilter.value = ''; query.keyword = ''; search() }
 watch(() => route.params.id, async id => {
   if (!id) return
   ++version
   warehouse.value = null
   ++latestSnapshotVersion
+  reasonFilter.value = ''
   onlyDifferences.value = false
   snapshotLoadingValues.value = false
+  lossData.value = null
   snapshotReady.value = false
   availableRuns.value = []
   selectedRunId.value = null
@@ -243,12 +299,12 @@ watch(() => route.params.id, async id => {
     if (String(route.params.id) === String(id)) openingSources.value = result.data || []
   })
   loadStock()
-  if (res.data?.isFbn && res.data?.warehouseName?.includes('Noon实收')) loadLatestSnapshot(res.data.siteCode)
+
   if (res.data?.isFbn) {
     const { data } = await bookApi.list(res.data.siteCode)
     if (String(route.params.id) === String(id)) {
       book.value = data.find(row => String(row.warehouse_id) === String(id))
-      if (book.value && !res.data?.warehouseName?.includes('Noon实收')) loadLatestSnapshot(res.data.siteCode)
+      if (book.value || res.data?.warehouseName?.includes('Noon实收')) loadLatestSnapshot(res.data.siteCode)
     }
   }
 }, { immediate: true })

@@ -11,7 +11,7 @@ import java.util.Set;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
-/** 为实收仓库存计算提取已送达销售事件。 */
+/** FBN 与 Supermall 共用官方仓库存，按已送达明细扣减，排除商家自发货。 */
 @Service
 public class InventoryBookSalesSource {
     public record Issue(String itemNr, String message) {}
@@ -23,7 +23,7 @@ public class InventoryBookSalesSource {
     public Sales load(String siteCode) {
         String site=NoonSellerLabClient.requireSite(siteCode);
         guard.requireSite(site);
-        List<Map<String,Object>> rows=jdbc.queryForList("SELECT i.item_nr,i.partner_sku,i.delivered_ts,b.delivered_basis FROM noon_sales_item i LEFT JOIN noon_sales_time_basis b ON b.site_code=i.site_code AND b.item_nr=i.item_nr WHERE i.site_code=? AND LOWER(i.status)='delivered' AND LOWER(i.fulfillment_model) IN ('fbn','fulfilled by noon (fbn)')",site);
+        List<Map<String,Object>> rows=jdbc.queryForList("SELECT i.item_nr,i.partner_sku,i.delivered_ts,b.delivered_basis FROM noon_sales_item i LEFT JOIN noon_sales_time_basis b ON b.site_code=i.site_code AND b.item_nr=i.item_nr WHERE i.site_code=? AND LOWER(i.status)='delivered' AND LOWER(TRIM(i.fulfillment_model)) IN ('fbn','fulfilled by noon (fbn)','supermall')",site);
         List<InventoryBookReplay.Event> events=new ArrayList<>();
         List<Issue> issues=new ArrayList<>();
         for (Map<String,Object> row:rows) {

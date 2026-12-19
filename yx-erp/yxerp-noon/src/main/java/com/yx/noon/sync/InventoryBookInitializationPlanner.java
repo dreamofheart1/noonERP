@@ -14,9 +14,11 @@ public class InventoryBookInitializationPlanner {
     private final InventoryBookOpeningLoader openings;
     private final InventoryBookAsnSource asns;
     private final InventoryBookSalesSource sales;
+    private final org.springframework.jdbc.core.JdbcTemplate db;
 
     public InventoryBookInitializationPlanner(InventoryBookOpeningLoader openings,
-            InventoryBookAsnSource asns, InventoryBookSalesSource sales) {
+            InventoryBookAsnSource asns, InventoryBookSalesSource sales,org.springframework.jdbc.core.JdbcTemplate db) {
+        this.db=db;
         this.openings=openings; this.asns=asns; this.sales=sales;
     }
 
@@ -42,6 +44,7 @@ public class InventoryBookInitializationPlanner {
         delivered.issues().forEach(i->issues.add("销售 "+i.itemNr()+"："+i.message()));
         List<InventoryBookReplay.Event> events=new ArrayList<>(receipts.events());
         events.addAll(delivered.events());
+        BookMovements.apply(db,site,start,end,events,issues);
         var calculation=InventoryBookReplay.calculate(opening,start,end,events);
         for(var entry:calculation.quantities().entrySet()) if(entry.getValue()<0)
             issues.add(entry.getKey()+"：计算结果为负数，请核对历史记录");

@@ -55,6 +55,22 @@ public class InventoryBookController {
         return AjaxResult.success();
     }
 
+    @PreAuthorize(READ + " and @ss.hasPermi('noon:inventory:ledger:list')")
+    @PostMapping("/{id}/differences.xlsx")
+    public void differences(@PathVariable long id, @RequestParam long snapshotId,
+                            jakarta.servlet.http.HttpServletResponse response) throws java.io.IOException {
+        byte[] report = service.differences(id, snapshotId);
+        response.setContentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+        response.setHeader("Content-Disposition", "attachment; filename=Noon-FBN-review.xlsx");
+        response.getOutputStream().write(report);
+    }
+
+    @PreAuthorize(READ + " and @ss.hasPermi('noon:inventory:ledger:list')")
+    @GetMapping("/{id}/losses")
+    public AjaxResult losses(@PathVariable long id,@RequestParam long snapshotId) throws JsonProcessingException {
+        return AjaxResult.success(service.losses(id,snapshotId));
+    }
+
     @ExceptionHandler(IllegalArgumentException.class)
     public AjaxResult invalid(IllegalArgumentException e) { return AjaxResult.error(e.getMessage()); }
 }

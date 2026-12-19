@@ -74,7 +74,7 @@
         <el-form-item v-if="openingMode === 'snapshot'" label="期初快照">
           <SnapshotPicker v-model="snapshotId" :site="form.siteCode" placeholder="请选择期初快照" />
         </el-form-item>
-        <el-alert :closable="false" type="warning" title="建仓时按已确认实收和已送达销售计算库存；可选择扣除已确认的退仓及销毁。未匹配商品需核对。" />
+        <el-alert :closable="false" type="warning" title="建仓按确认实收、发货、退货回仓及换标计算，缺发货流水时沿用已送达记录；可选择扣除已确认的退仓及销毁。未匹配商品需核对。" />
         <el-form-item><el-checkbox v-model="includeRtv">扣除已确认的退仓和销毁数量</el-checkbox></el-form-item>
       </template>
       <template v-else>
