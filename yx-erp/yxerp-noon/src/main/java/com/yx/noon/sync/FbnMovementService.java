@@ -131,6 +131,18 @@ public class FbnMovementService {
                 "SELECT DISTINCT transaction_type FROM noon_fbn_movement WHERE site_code=? ORDER BY transaction_type",String.class,site));
     }
 
+    public List<Map<String,Object>> inboundForAsn(String code, String number) {
+        String site = check(code);
+        if (number == null || number.isBlank()) throw new IllegalArgumentException("请输入平台 ASN 单号");
+        return db.queryForList("""
+                SELECT DATE_FORMAT(posted_date,'%Y-%m-%d') AS postedDate, warehouse_code AS warehouse,
+                       TRIM(partner_sku) AS partnerSku, TRIM(sku) AS sku, quantity
+                FROM noon_fbn_movement
+                WHERE site_code=? AND document_number=? AND transaction_type='Inbound Received'
+                ORDER BY posted_date, warehouse_code, id
+                """, site, number.trim());
+    }
+
     public Map<String,Object> compare(String code) {
         String site=check(code);
         var runs=db.queryForList("SELECT captured_at FROM noon_fbn_sync_run WHERE site_code=? ORDER BY captured_at DESC LIMIT 1",site);

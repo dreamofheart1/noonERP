@@ -260,7 +260,8 @@ public class NoonApiClient
                     .header("Accept", "application/json")
                     .timeout(Duration.ofSeconds(properties.getOfferTimeoutSeconds()));
             if (projectCode != null) builder.header("X-Project", projectCode);
-            if (sessionCookie != null && !sessionCookie.isBlank()) builder.header("Cookie", sessionCookie);
+            String cookie = sessionCookie();
+            if (!cookie.isBlank()) builder.header("Cookie", cookie);
             if (body == null)
                 builder.GET();
             else
@@ -277,8 +278,7 @@ public class NoonApiClient
                 });
                 if (response.status() == 401 && attempt == 0)
                 {
-                    sessionCookie = null;
-                    login();
+                    refreshAfterUnauthorized(cookie);
                     continue;
                 }
                 require2xx(response.status(), response.body());
@@ -314,6 +314,13 @@ public class NoonApiClient
     public String projectCode() { return projectCode == null ? "" : projectCode; }
 
     public void require2xxPublic(int status, String body) { require2xx(status, body); }
+
+    synchronized void refreshAfterUnauthorized(String rejectedCookie)
+    {
+        // 其他请求可能已完成重登，不能清掉新会话。
+        if (sessionCookie().equals(rejectedCookie)) sessionCookie = null;
+        login();
+    }
 
     private synchronized void login()
     {

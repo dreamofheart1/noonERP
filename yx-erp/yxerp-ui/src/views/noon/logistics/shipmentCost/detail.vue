@@ -29,9 +29,11 @@
         <el-table-column label="单价" width="120"><template #default="s">{{ s.row.unit_price }} {{ s.row.currency }}</template></el-table-column>
       </el-table>
     </el-card>
+    <Packing v-if="head" :head="head" />
   </div>
 </template>
 <script setup name="FirstLegDetail">
+import Packing from './Packing.vue'
 import { ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { getFirstLeg } from '@/api/noon/logistics/firstLeg'

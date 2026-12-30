@@ -278,14 +278,26 @@ public class NoonSellerLabClient
         return send(request.build());
     }
 
-    /** 统一执行：同一 throttle、状态校验与 JSON 解析。空响应体视为无效响应而非空结果。 */
-    private JsonNode send(HttpRequest request)
+    private NoonRequestThrottle.Response<String> execute(HttpRequest request)
     {
-        NoonRequestThrottle.Response<String> response = throttle.run(() ->
+        return throttle.run(() ->
         {
             HttpResponse<String> r = http.send(request, HttpResponse.BodyHandlers.ofString());
             return new NoonRequestThrottle.Response<>(r.statusCode(), r.body());
         });
+    }
+
+    /** 统一执行：同一 throttle、状态校验与 JSON 解析。空响应体视为无效响应而非空结果。 */
+    private JsonNode send(HttpRequest request)
+    {
+        var response = execute(request);
+        if (response.status() == 401)
+        {
+            api.refreshAfterUnauthorized(request.headers().firstValue("Cookie").orElse(""));
+            HttpRequest retry = HttpRequest.newBuilder(request, (name, value) -> !name.equalsIgnoreCase("Cookie"))
+                    .header("Cookie", api.sessionCookie()).build();
+            response = execute(retry);
+        }
         api.require2xxPublic(response.status(), response.body());
         if (response.body().isBlank())
             throw new IllegalStateException("Seller Lab 查询返回空响应体，未视为空结果");

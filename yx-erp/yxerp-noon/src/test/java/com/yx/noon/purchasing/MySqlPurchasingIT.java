@@ -151,7 +151,7 @@ class MySqlPurchasingIT
         assertTrue(dupSupplier.getMessage().contains("supplier_no"), dupSupplier.getMessage());
         long anotherOrder = orderService.save(new OrderInput("PO-IT-1", supplier, "AE", "CNY", null, null,
                 List.of(new OrderItemInput(sku, 1, new BigDecimal("1.0000"), "CNY", BigDecimal.ONE))));
-        assertTrue(orderService.get(order).orderNo().startsWith("PO:AE:"),
+        assertTrue(orderService.get(order).orderNo().matches("PO-AE-[0-9]{8}-[0-9]{4}"),
                 orderService.get(order).orderNo());
         assertTrue(!orderService.get(order).orderNo().equals(orderService.get(anotherOrder).orderNo()),
                 "客户端重复传单号不影响服务端自动生成");

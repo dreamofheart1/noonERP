@@ -16,7 +16,7 @@ public final class InventoryDifferenceReport {
         long delta() { return available - good - bad; }
     }
 
-    public static byte[] export(JdbcTemplate db, Map<String,Object> book, long snapshotId, InventoryBookInitializationPlanner.Plan plan) throws IOException {
+    public static byte[] export(JdbcTemplate db, Map<String,Object> book, long snapshotId, InventoryBookInitializationPlanner.Plan plan, boolean positiveLossOnly) throws IOException {
         Object site = book.get("site_code");
         var runs = db.queryForList("SELECT captured_at,row_count FROM noon_fbn_sync_run WHERE site_code=? AND id=?", site, snapshotId);
         if (runs.size() != 1) throw new IllegalArgumentException("找不到本站点的库存快照");
@@ -52,7 +52,10 @@ public final class InventoryDifferenceReport {
             item.bad += ((Number)row.getOrDefault("non_saleable",0)).longValue();
         }
         var losses=BookMovements.losses(db,book,snapshotId);
-        items.values().removeIf(i -> i.delta()==0);
+        items.entrySet().removeIf(entry -> {
+            var loss = losses.items().get(entry.getKey());
+            return entry.getValue().delta() == 0 || (positiveLossOnly && (loss == null || loss.net() <= 0));
+        });
         try (var wb = new XSSFWorkbook(); var out = new ByteArrayOutputStream()) {
             Sheet summary = table(wb,"Review",new int[]{26,112},"Noon FBN","Inventory reconciliation request");
             line(summary,"Market",site);
@@ -64,6 +67,7 @@ public final class InventoryDifferenceReport {
             line(summary,"Request","Please trace receipts, deliveries, returns, transfers and adjustments for the listed items.");
             line(summary,"Follow-up","Please provide movement references and advise on reimbursement for any verified losses.");
             line(summary,"Difference","ERP expected less Noon saleable and non-saleable. Positive values require review, not proof of loss.");
+            if (positiveLossOnly) line(summary,"Scope","Only differing SKUs with positive net loss (recorded losses minus recoveries) are included.");
             line(summary,"Not listed","Missing snapshot lines count as zero for comparison only. Please verify actual stock.");
             line(summary,"Review flags",plan.issues().size());
             line(summary,"Movements","Signed ERP entries for differing SKUs only. Opening balances and manual changes may be separate.");
@@ -97,7 +101,10 @@ public final class InventoryDifferenceReport {
             line(summary,"Unexplained","ERP minus snapshot minus net loss. Check timing and report coverage before filing a claim.");
             Sheet lossRows=table(wb,"Lost and Found",new int[]{20,24,32,18,16,35},
                     "Posted date","Partner SKU","Noon SKU","Change","Warehouse","Reference");
-            for (var r:losses.entries()) line(lossRows,r.get("posted_date"),r.get("partner_sku"),r.get("sku"),r.get("quantity"),r.get("warehouse_code"),r.get("document_number"));
+            for (var r:losses.entries()) {
+                if (positiveLossOnly && (r.get("code") == null || !items.containsKey(r.get("code")))) continue;
+                line(lossRows,r.get("posted_date"),r.get("partner_sku"),r.get("sku"),r.get("quantity"),r.get("warehouse_code"),r.get("document_number"));
+            }
             if(lossRows.getLastRowNum()>0) lossRows.setAutoFilter(new CellRangeAddress(0,lossRows.getLastRowNum(),0,5));
             wb.write(out);
             return out.toByteArray();

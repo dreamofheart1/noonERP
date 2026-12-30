@@ -31,4 +31,25 @@ class AsnInventoryConfirmationEditTest {
   assertTrue(service.detail("SA","A").confirmed()); assertFalse(service.detail("AE","A").confirmed());
   assertEquals(2,service.detail("SA","A").lines().get(0).confirmed()); verify(guard,atLeastOnce()).requireSite("SA");
  }
+ @Test void unidentifiedRejectionIsOnlyExcludedFromManualLines() throws Exception {
+  var ds=new JdbcDataSource();ds.setURL("jdbc:h2:mem:unidentified;MODE=MySQL;DB_CLOSE_DELAY=-1");var db=new JdbcTemplate(ds);
+  db.execute("CREATE TABLE noon_asn_platform(id BIGINT,site_code VARCHAR,platform_asn_nr VARCHAR,status VARCHAR,expected_qty INT,qty_received INT,items_json VARCHAR)");
+  db.execute("CREATE TABLE noon_asn_inventory_confirmation(platform_asn_id BIGINT PRIMARY KEY,confirmed_rows VARCHAR,confirmed_by BIGINT,confirmed_at TIMESTAMP,receipt_snapshot VARCHAR)");
+  String doc="""
+   {"declaredSinglePage":true,"declared":[{"partner_sku":"S","sku":"N","qty":40}],"received":[
+   {"partner_sku":"S","sku":"N","qty_received":40,"id_partner_asn_received_line":1,"reject_reason_code":null,"reject_reasons":[]},
+   {"partner_sku":null,"sku":null,"qty_received":3,"id_partner_asn_received_line":2,"reject_reason_code":"rr_unidentified_nonscannable","reject_reasons":["rr_unidentified_nonscannable"]}]}
+   """;
+  db.update("INSERT INTO noon_asn_platform VALUES(1,'AE','A','ASN_STATUS_INBOUNDED',43,43,?)",doc);
+  var guard=mock(SiteAuthGuard.class);when(guard.requireCurrentUserId()).thenReturn(1L);
+  var service=new AsnInventoryConfirmation(db,guard);
+  var detail=service.detail("AE","A");
+  assertEquals(3,detail.unidentifiedQty());
+  assertEquals(List.of(new AsnInventoryConfirmation.Line("S","N",40,40,40)),detail.lines());
+  assertThrows(IllegalArgumentException.class,()->service.confirm(new AsnInventoryConfirmation.Request("AE","A",detail.evidence(),detail.lines(),true)));
+  service.confirm(new AsnInventoryConfirmation.Request("AE","A",detail.evidence(),detail.lines(),false));
+  assertEquals(3,service.detail("AE","A").unidentifiedQty());
+  var json=new com.fasterxml.jackson.databind.ObjectMapper().readTree(doc);
+  assertThrows(IllegalArgumentException.class,()->AsnGrnClassifier.classify(json.get("declared"),json.get("received")));
+ }
 }

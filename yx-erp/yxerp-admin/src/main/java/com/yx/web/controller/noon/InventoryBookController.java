@@ -58,8 +58,9 @@ public class InventoryBookController {
     @PreAuthorize(READ + " and @ss.hasPermi('noon:inventory:ledger:list')")
     @PostMapping("/{id}/differences.xlsx")
     public void differences(@PathVariable long id, @RequestParam long snapshotId,
+                            @RequestParam(defaultValue = "false") boolean positiveLossOnly,
                             jakarta.servlet.http.HttpServletResponse response) throws java.io.IOException {
-        byte[] report = service.differences(id, snapshotId);
+        byte[] report = service.differences(id, snapshotId, positiveLossOnly);
         response.setContentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
         response.setHeader("Content-Disposition", "attachment; filename=Noon-FBN-review.xlsx");
         response.getOutputStream().write(report);

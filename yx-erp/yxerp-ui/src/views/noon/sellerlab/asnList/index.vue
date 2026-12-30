@@ -59,6 +59,7 @@
       <div style="margin:12px 0"><el-button type="primary" plain :loading="fetching" v-hasPermi="['noon:inventory:asn:create']" @click="refreshDetail">从 Noon 获取最新明细</el-button><span class="text-muted" style="margin-left:10px">按约 3 秒间隔读取；只保存明细，不会自动入库。</span></div>
       <div v-if="selected" style="margin:12px 0">
         <el-button plain type="primary" :loading="confirmationBusy" :disabled="Boolean(confirmationUnavailable)" @click="openConfirmation">{{ confirmation?.confirmed ? '查看确认明细' : '实收确认' }}</el-button>
+        <el-button v-hasPermi="['noon:inventory:ledger:list']" plain :disabled="confirmationBusy || !detail" @click="previewInbound">查看库存流水</el-button>
         <span v-if="confirmationUnavailable" class="text-muted" style="margin-left:10px">{{ confirmationUnavailable }}</span>
         <el-tag v-else-if="confirmation">{{ confirmation.confirmed ? '已确认 ' + confirmedTotal + ' 件' : '待确认' }}</el-tag>
       </div>
@@ -107,25 +108,59 @@
         </el-form>
       </template>
     </el-dialog>
-    <el-dialog v-model="confirmationOpen" title="确认 ASN 实收数量" width="min(820px, 95vw)" append-to-body>
+    <el-dialog v-model="confirmationOpen" :title="previewOnly ? 'ASN 入仓流水' : '确认 ASN 实收数量'" width="min(1080px, 95vw)" append-to-body>
+    <el-button v-hasPermi="['noon:inventory:ledger:list']" type="primary" plain :loading="ledgerBusy" @click="loadInbound">{{ ledger ? '刷新库存流水' : '查看库存流水' }}</el-button>
+    <span style="margin:0 12px">{{ confirmationTarget?.siteCode }} · {{ confirmationTarget?.platformAsnNr }}</span>
+    <template v-if="!previewOnly">
     <el-tag>{{ confirmation?.confirmed ? '已确认' : '待确认' }}</el-tag>
+    <el-alert v-if="confirmation?.unidentifiedQty" type="warning" show-icon :closable="false"
+      :title="`Noon 有 ${confirmation.unidentifiedQty} 件拒收商品无法识别，已保留待核。请只确认能识别的商品，不要将这些件数分摊到其他 SKU。`" />
     <el-alert title="确认数量填写实际进入 Noon 仓的总数，包括已入仓的损坏品。" type="info" :closable="false" />
     <el-alert title="未申报但出现在拒收明细中的商品也会列出，默认确认 0，请按实际进仓情况填写。" type="info" :closable="false" />
     <el-alert v-if="confirmation?.confirmed" title="修改确认数量不会自动改变已建仓库的库存。" type="info" :closable="false" />
-    <el-table :data="confirmation?.lines || []" border>
+    </template>
+    <el-table :data="previewOnly ? detailRows : confirmation?.lines || []" border max-height="340">
       <el-table-column prop="partnerSku" label="Partner SKU" />
       <el-table-column prop="sku" label="Noon SKU" />
       <el-table-column prop="declared" label="申报数量" />
       <el-table-column prop="received" label="平台正常实收" />
-      <el-table-column label="确认实收数量" width="180">
+      <el-table-column v-if="ledger" label="流水入仓" width="100">
+        <template #default="{ row }">{{ ledger.byLine.get(row) ?? '—' }}</template>
+      </el-table-column>
+      <el-table-column v-if="ledger && !previewOnly" label="确认 − 流水" width="116">
+        <template #default="{ row }">
+          <el-tag v-if="ledger.byLine.has(row) && Number.isInteger(row.confirmed)" :type="row.confirmed === ledger.byLine.get(row) ? 'success' : 'warning'">
+            {{ row.confirmed - ledger.byLine.get(row) }}
+          </el-tag>
+          <span v-else>待核</span>
+        </template>
+      </el-table-column>
+      <el-table-column v-if="!previewOnly" label="确认实收数量" width="180">
         <template #default="{ row }">
           <el-input-number v-model="row.confirmed" :min="0" :precision="0" />
         </template>
       </el-table-column>
     </el-table>
+    <section v-if="ledger" style="margin-top:16px">
+      <el-alert v-if="!ledger.rows.length" type="warning" :closable="false" title="未查到此单的入仓流水，请检查流水同步范围，不能据此认定实收为零。" />
+      <template v-else>
+        <p>官方入仓流水共 {{ ledger.rows.length }} 条，合计 {{ ledger.total }} 件<span v-if="!previewOnly"> · 确认合计 {{ confirmedTotal }} 件</span></p>
+        <el-alert v-if="ledger.unmatched" type="warning" :closable="false" :title="ledger.unmatched + ' 条流水（' + ledger.unmatchedQty + ' 件）无法唯一匹配，已计入流水总数，请核对下方明细。'" />
+        <el-table :data="ledger.rows" border max-height="260">
+          <el-table-column prop="postedDate" label="入账日期" width="120" />
+          <el-table-column prop="warehouse" label="仓库" width="110" />
+          <el-table-column prop="partnerSku" label="Partner SKU" />
+          <el-table-column prop="sku" label="Noon SKU" />
+          <el-table-column prop="quantity" label="数量" width="78" />
+          <el-table-column label="匹配依据" width="125">
+            <template #default="{ row }">{{ row.match }}</template>
+          </el-table-column>
+        </el-table>
+      </template>
+    </section>
     <template #footer>
       <el-button @click="confirmationOpen = false">关闭</el-button>
-      <el-button v-hasPermi="['noon:inventory:asn:receive']" type="primary" :loading="confirmationBusy" @click="saveConfirmation">{{ confirmation?.confirmed ? '保存修改' : '确认整张 ASN' }}</el-button>
+      <el-button v-if="!previewOnly" v-hasPermi="['noon:inventory:asn:receive']" type="primary" :loading="confirmationBusy" @click="saveConfirmation">{{ confirmation?.confirmed ? '保存修改' : '确认整张 ASN' }}</el-button>
     </template>
     </el-dialog>
   </div>
@@ -133,7 +168,7 @@
 
 <script setup name="NoonAsnList">
 import useSiteStore from '@/store/modules/site'
-import { getAsnInventoryConfirmation, confirmAsnInventory, listPlatformAsn, listPlatformAsnStatuses, syncPlatformAsn, getPlatformAsnDetail, fetchPlatformAsnDetail, getPlatformAsnReceiptCandidates, approvePlatformAsnReceipt, listPlatformAsnSiteCandidates, previewPlatformAsnBinding, bindPlatformAsn } from '@/api/noon/sellerlab'
+import { listAsnInboundMovements, getAsnInventoryConfirmation, confirmAsnInventory, listPlatformAsn, listPlatformAsnStatuses, syncPlatformAsn, getPlatformAsnDetail, fetchPlatformAsnDetail, getPlatformAsnReceiptCandidates, approvePlatformAsnReceipt, listPlatformAsnSiteCandidates, previewPlatformAsnBinding, bindPlatformAsn } from '@/api/noon/sellerlab'
 import { listFirstLeg } from '@/api/noon/logistics/firstLeg'
 import { listWarehouse } from '@/api/noon/masterdata/warehouse'
 import { useRoute } from 'vue-router'
@@ -224,11 +259,55 @@ const confirmedQuantities = computed(() => {
   return quantities
 })
 const confirmedTotal = computed(() => confirmation.value?.lines.reduce((sum, row) => sum + row.confirmed, 0) ?? 0)
+const inboundRows = ref(null), ledgerBusy = ref(false)
+const previewOnly = ref(false)
 let confirmationTarget
+function previewInbound() {
+  const { siteCode, platformAsnNr } = selected.value
+  confirmationTarget = { siteCode, platformAsnNr }
+  previewOnly.value = true
+  confirmationOpen.value = true
+  loadInbound()
+}
+async function loadInbound() {
+  const target = confirmationTarget
+  ledgerBusy.value = true
+  inboundRows.value = null
+  try {
+    const { data } = await listAsnInboundMovements(target)
+    if (target === confirmationTarget) inboundRows.value = data
+  } finally {
+    if (target === confirmationTarget) ledgerBusy.value = false
+  }
+}
+
+const ledger = computed(() => {
+  const lines = previewOnly.value ? detailRows.value : confirmation.value?.lines
+  if (!inboundRows.value || !lines) return null
+  const byLine = new Map()
+  let total = 0, unmatched = 0, unmatchedQty = 0
+  const rows = inboundRows.value.map(entry => {
+    total += entry.quantity
+    const candidates = lines.filter(line =>
+      entry.sku ? line.sku?.trim() === entry.sku : entry.partnerSku && line.partnerSku?.trim() === entry.partnerSku)
+    const exact = candidates.filter(line => entry.partnerSku && line.partnerSku?.trim() === entry.partnerSku)
+    const line = exact.length === 1 ? exact[0] : candidates.length === 1 ? candidates[0] : null
+    if (line) byLine.set(line, (byLine.get(line) ?? 0) + entry.quantity)
+    else {
+      unmatched++
+      unmatchedQty += entry.quantity
+    }
+    return { ...entry, match: !line ? '待核' : exact.length ? 'Partner SKU' : 'Noon SKU' }
+  })
+  return { rows, byLine, total, unmatched, unmatchedQty }
+})
 async function openConfirmation() {
   const { siteCode, platformAsnNr } = selected.value
   confirmationBusy.value = true
   try {
+    previewOnly.value = false
+    inboundRows.value = null
+    ledgerBusy.value = false
     confirmationTarget = { siteCode, platformAsnNr }
     confirmation.value = (await getAsnInventoryConfirmation(confirmationTarget)).data
     confirmationOpen.value = true
@@ -238,7 +317,7 @@ async function saveConfirmation() {
   if (confirmation.value.lines.some(row => !Number.isInteger(row.confirmed))) return
   confirmationBusy.value = true
   try {
-    await confirmAsnInventory({ ...confirmationTarget, ...confirmation.value })
+    await confirmAsnInventory({ ...confirmationTarget, evidence: confirmation.value.evidence, lines: confirmation.value.lines })
     getList()
     confirmation.value = (await getAsnInventoryConfirmation(confirmationTarget)).data
     if (selected.value?.siteCode === confirmationTarget.siteCode && selected.value?.platformAsnNr === confirmationTarget.platformAsnNr) {

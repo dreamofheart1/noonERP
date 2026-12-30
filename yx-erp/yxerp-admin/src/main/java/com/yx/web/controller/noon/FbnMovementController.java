@@ -31,6 +31,11 @@ public class FbnMovementController {
         return AjaxResult.success(service.list(siteCode,sku,type,from,to,offset));
     }
 
+    @GetMapping("/asn")
+    public AjaxResult asn(@RequestParam String siteCode, @RequestParam String platformAsnNr) {
+        return AjaxResult.success(service.inboundForAsn(siteCode, platformAsnNr));
+    }
+
     @GetMapping("/compare")
     public AjaxResult compare(@RequestParam String siteCode) { return AjaxResult.success(service.compare(siteCode)); }
 

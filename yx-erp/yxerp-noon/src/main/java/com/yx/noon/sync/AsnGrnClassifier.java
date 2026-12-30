@@ -26,7 +26,6 @@ public final class AsnGrnClassifier {
             Key key=key(row); Counts n=rows.computeIfAbsent(key,k->new Counts()); n.declared=add(n.declared,quantity(row,"qty"));
         }
         for(JsonNode row:grn) {
-            Key key=key(row); Counts n=rows.get(key);
             String id=row.path("id_partner_asn_received_line").asText("");
             if(id.isBlank() || !seenIds.add(id)) throw new IllegalArgumentException("收货明细缺少唯一标识或重复，需核对");
             JsonNode code=row.get("reject_reason_code"), reasons=row.get("reject_reasons");
@@ -34,6 +33,9 @@ public final class AsnGrnClassifier {
                 throw new IllegalArgumentException("拒收信息不完整，需核对");
             boolean rejected=(code.isTextual() && !code.asText().isBlank()) || !reasons.isEmpty();
             int qty=quantity(row,"qty_received");
+            // 只允许人工实收核对跳过明确标注为不可识别的无编码拒收行。
+            if (!includeRejectedInLimit && unidentified(row)) continue;
+            Key key=key(row); Counts n=rows.get(key);
             if (n == null) {
                 if (rejected && !includeRejectedInLimit) n=rows.computeIfAbsent(key,k->new Counts());
                 else throw new IllegalArgumentException("收货商品不在申报明细中，需核对");
@@ -49,6 +51,18 @@ public final class AsnGrnClassifier {
         }
         return List.copyOf(result);
     }
+    private static boolean unidentified(JsonNode row) {
+        return "rr_unidentified_nonscannable".equals(row.path("reject_reason_code").asText())
+                && row.path("partner_sku").asText("").isBlank() && row.path("sku").asText("").isBlank();
+    }
+
+    static int unidentifiedQty(JsonNode received) {
+        int total = 0;
+        for (JsonNode row : received)
+            if (unidentified(row)) total = add(total, quantity(row, "qty_received"));
+        return total;
+    }
+
     private static Key key(JsonNode n) {
         String p=n.path("partner_sku").asText("").trim(),s=n.path("sku").asText("").trim();
         if(p.isEmpty() || s.isEmpty())throw new IllegalArgumentException("商品编码缺失，需核对"); return new Key(p,s);

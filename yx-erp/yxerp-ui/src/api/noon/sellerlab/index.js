@@ -84,3 +84,7 @@ export function confirmAsnInventory(data) {
 export function listSalesStatuses(siteCode) {
   return request({ url: BASE + '/sales/statuses', method: 'get', params: { siteCode } })
 }
+
+export function listAsnInboundMovements(params) {
+  return request({ url: '/noon/fbn-movements/asn', method: 'get', params })
+}

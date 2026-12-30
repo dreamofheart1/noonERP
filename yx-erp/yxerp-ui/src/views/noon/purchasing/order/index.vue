@@ -71,7 +71,7 @@
     </el-table>
     <pagination v-show="total > 0" :total="total" v-model:page="queryParams.pageNum" v-model:limit="queryParams.limit" @update:limit="queryParams.pageNum = 1" @pagination="getList" />
 
-    <el-dialog :title="title" v-model="open" width="960px" append-to-body>
+    <el-dialog :title="title" v-model="open" width="min(1200px, 96vw)" append-to-body @opened="enableItemDrag" @closed="stopItemDrag">
       <el-form ref="orderRef" :model="form" :rules="rules" label-width="100px">
         <el-row>
           <el-col :span="12">
@@ -126,8 +126,27 @@
           <el-input v-model="form.sourceRefNo" placeholder="转单来源单号，可留空" />
         </el-form-item>
         <el-form-item label="采购明细" prop="items">
-          <el-table :data="form.items" border size="small">
-            <el-table-column label="序号" type="index" width="55" align="center" />
+          <div class="item-sort-tools">
+            <el-button size="small" icon="SortUp" @click="sortItems(1)">SKU 升序</el-button>
+            <el-button size="small" icon="SortDown" @click="sortItems(-1)">SKU 降序</el-button>
+            <el-button size="small" text @click="sortItems(0)">恢复原顺序</el-button>
+            <span>拖动序号旁的手柄调整顺序，仅本次显示有效</span>
+          </div>
+          <el-table ref="itemTable" row-key="displayKey" :data="form.items" border size="small">
+            <el-table-column label="序号" width="70" align="center">
+              <template #default="{ $index }">
+                <span class="item-grip" title="拖动调整顺序"><el-icon><Rank /></el-icon></span>{{ $index + 1 }}
+              </template>
+            </el-table-column>
+            <el-table-column label="商品图片" width="82" align="center">
+              <template #default="{ row }">
+                <el-image v-if="row.imageUrl" :src="row.imageUrl" :preview-src-list="[row.imageUrl]"
+                          preview-teleported fit="contain" style="width:52px;height:52px;vertical-align:middle">
+                  <template #error>暂无图</template>
+                </el-image>
+                <span v-else>—</span>
+              </template>
+            </el-table-column>
             <el-table-column label="商品（SKU）" width="260" align="center">
               <template #default="scope">
                 <el-button link type="primary" icon="Search" @click="openSkuDialog(scope.$index)">
@@ -143,7 +162,9 @@
             </el-table-column>
             <el-table-column label="单价" width="150" align="center">
               <template #default="scope">
-                <el-input-number v-model="scope.row.unitPrice" :min="0.0001" :precision="4" :step="0.01" controls-position="right" style="width:100%" />
+                <el-input v-model="scope.row.unitPrice" inputmode="decimal" placeholder="最多 4 位小数"
+                          :aria-label="'第' + (scope.$index + 1) + '行单价'" :validate-event="false"
+                          @blur="scope.row.unitPrice = normalizeUnitPrice(scope.row.unitPrice)" />
               </template>
             </el-table-column>
             <el-table-column label="币种" width="110" align="center">
@@ -178,7 +199,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog title="选择商品（系统内 SKU）" v-model="skuDialogOpen" width="900px" append-to-body>
+    <el-dialog title="选择商品（系统内 SKU）" v-model="skuDialogOpen" width="min(1020px, 96vw)" append-to-body>
       <el-form :inline="true" size="small">
         <el-form-item label="SKU 编码/名称">
           <el-input v-model="skuKeyword" placeholder="输入编码或名称搜索" clearable style="width:240px" @keyup.enter="searchSku" />
@@ -187,6 +208,15 @@
       </el-form>
       <el-table :data="skuRows" v-loading="skuLoading" border highlight-current-row size="small" @current-change="row => currentSku = row">
         <el-table-column label="ID" prop="id" width="80" align="center" />
+        <el-table-column label="商品图片" width="82" align="center">
+          <template #default="{ row }">
+            <el-image v-if="row.imageUrl" :src="row.imageUrl" :preview-src-list="[row.imageUrl]"
+                      preview-teleported fit="contain" style="width:52px;height:52px;vertical-align:middle">
+              <template #error>暂无图</template>
+            </el-image>
+            <span v-else>—</span>
+          </template>
+        </el-table-column>
         <el-table-column label="SKU 编码" prop="skuCode" width="160" />
         <el-table-column label="名称 EN" prop="nameEn" min-width="220" />
         <el-table-column label="类目" prop="categoryCode" width="130" />
@@ -255,6 +285,8 @@
 </template>
 
 <script setup name="OrderPurchasing">
+import Sortable from 'sortablejs'
+import { Rank } from '@element-plus/icons-vue'
 import { useSiteScope } from "@/composables/useSiteScope"
 import { deleteDraftOrder, listOrder, getOrder, addOrder, updateOrder, confirmOrder, closeOrder } from "@/api/noon/purchasing/order"
 import { listSupplier } from "@/api/noon/purchasing/supplier"
@@ -327,7 +359,44 @@ const sourceMap = {
 }
 function statusInfo(s) { return statusMap[s] || { label: s || '-', type: 'info' } }
 function sourceLabel(s) { return sourceMap[s] || s || '-' }
-function newItem() { return { skuId: null, skuCode: null, skuName: null, qtyOrdered: 1, unitPrice: null, currency: 'CNY', fxRate: 1 } }
+const itemTable = ref(null)
+const compareSku = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
+let itemSequence = 0
+let itemDrag
+function originalOrder(a, b) { return a.displayKey - b.displayKey }
+function sortItems(direction) {
+  form.value.items = [...form.value.items].sort((a, b) => {
+    if (!direction) return originalOrder(a, b)
+    const left = a.skuCode?.trim(), right = b.skuCode?.trim()
+    if (!left || !right) return Number(!left) - Number(!right)
+    return direction * compareSku.compare(left, right)
+  })
+}
+function stopItemDrag() {
+  itemDrag?.destroy()
+  itemDrag = null
+}
+function enableItemDrag() {
+  stopItemDrag()
+  const body = itemTable.value?.$el.querySelector('.el-table__body-wrapper tbody')
+  if (!body) return
+  itemDrag = Sortable.create(body, {
+    handle: '.item-grip',
+    draggable: '.el-table__row',
+    animation: 140,
+    onEnd({ item, oldIndex, newIndex }) {
+      if (oldIndex == null || newIndex == null || oldIndex === newIndex) return
+      // 先还原 Sortable 移动的节点，再由 Vue 按行键更新，保留各行输入框状态。
+      body.removeChild(item)
+      body.insertBefore(item, body.children[oldIndex] || null)
+      const rows = [...form.value.items]
+      rows.splice(newIndex, 0, ...rows.splice(oldIndex, 1))
+      form.value.items = rows
+    }
+  })
+}
+onBeforeUnmount(stopItemDrag)
+function newItem() { return { displayKey: ++itemSequence, skuId: null, skuCode: null, skuName: null, qtyOrdered: 1, unitPrice: null, currency: 'CNY', fxRate: 1 } }
 const data = reactive({
   form: {},
   queryParams: { pageNum: 1, limit: 10,
@@ -345,11 +414,23 @@ const data = reactive({
   }
 })
 const { queryParams, form, rules } = toRefs(data)
+// 编辑时保留小数点和末尾零，失焦或提交才规范化，避免浮点转换丢失精度。
+function normalizeUnitPrice(value) {
+  return String(value ?? '').trim().replace(/[。．]/g, '.')
+    .replace(/^\./, '0.').replace(/^(\d+)\.$/, '$1').replace(/^0+(?=\d)/, '')
+}
+function validUnitPrice(value) {
+  const price = normalizeUnitPrice(value)
+  return /^\d{1,14}(\.\d{1,4})?$/.test(price) && /[1-9]/.test(price)
+}
 function checkItems(rule, value, callback) {
   if (!value || !value.length) {
     callback(new Error('请至少添加一行采购明细'))
   } else if (value.some(it => !it.skuId)) {
     callback(new Error('请为每行采购明细选择系统内商品'))
+  } else if (value.some(it => !validUnitPrice(it.unitPrice))) {
+    const index = value.findIndex(it => !validUnitPrice(it.unitPrice))
+    callback(new Error(`第 ${index + 1} 行单价须大于 0，最多 14 位整数、4 位小数`))
   } else {
     callback()
   }
@@ -415,6 +496,7 @@ function applySkuToItem(index, sku) {
   if (!sku) return
   const item = form.value.items[index]
   if (!item) return
+  item.imageUrl = sku.imageUrl || null
   item.skuId = sku.id
   item.skuCode = sku.skuCode
   item.skuName = sku.nameEn || sku.nameAr || ''
@@ -496,8 +578,11 @@ function handleUpdate(row) {
   reset()
   const _id = selected && selected.id
   if (!_id) return
-  getOrder(_id).then(res => {
+  getOrder(_id).then(async res => {
     const o = res.data || {}
+    const catalog = new Map(skuCatalog.value.map(s => [String(s.id), s]))
+    const missing = new Set((o.items || []).map(it => String(it.skuId)).filter(id => !catalog.has(id)))
+    await Promise.all([...missing].map(id => getSku(id).then(r => catalog.set(id, r.data)).catch(() => {})))
     form.value = {
       id: o.id,
       orderNo: o.orderNo,
@@ -511,11 +596,13 @@ function handleUpdate(row) {
       sourceRefNo: o.sourceRefNo,
       items: Array.isArray(o.items) && o.items.length
         ? o.items.map(it => ({
+            displayKey: ++itemSequence,
             skuId: it.skuId,
-            skuCode: skuCatalog.value.find(s => s.id === it.skuId)?.skuCode || null,
-            skuName: skuCatalog.value.find(s => s.id === it.skuId)?.nameEn || null,
+            imageUrl: catalog.get(String(it.skuId))?.imageUrl || null,
+            skuCode: catalog.get(String(it.skuId))?.skuCode || null,
+            skuName: catalog.get(String(it.skuId))?.nameEn || null,
             qtyOrdered: it.qtyOrdered,
-            unitPrice: it.unitPrice != null ? Number(it.unitPrice) : null,
+            unitPrice: normalizeUnitPrice(it.unitPrice),
             currency: it.currency || o.currency || 'CNY',
             fxRate: it.fxRate != null ? Number(it.fxRate) : 1
           }))
@@ -536,10 +623,11 @@ function submitForm() {
       paidAmount: form.value.paidAmount,
       source: form.value.source,
       sourceRefNo: form.value.sourceRefNo,
-      items: form.value.items.map(it => ({
+      // 排序仅供查看，提交时恢复初始顺序，新行按添加顺序附后。
+      items: [...form.value.items].sort(originalOrder).map(it => ({
         skuId: it.skuId,
         qtyOrdered: it.qtyOrdered,
-        unitPrice: it.unitPrice,
+        unitPrice: normalizeUnitPrice(it.unitPrice),
         currency: it.currency || form.value.currency,
         fxRate: it.fxRate
       }))
@@ -660,3 +748,11 @@ onMounted(initFromRoute)
 onMounted(findOrderFromRoute)
 getList()
 </script>
+
+<style scoped>
+.item-sort-tools { display: flex; align-items: center; flex-wrap: wrap; width: 100%; margin-bottom: 8px; }
+.item-sort-tools span { margin-left: 10px; color: var(--el-text-color-secondary); font-size: 12px; }
+.item-grip { display: inline-flex; padding: 6px; vertical-align: middle; cursor: grab; touch-action: none; color: var(--el-text-color-secondary); font-size: 16px; }
+.item-grip:hover { color: var(--el-color-primary); }
+.item-grip:active { cursor: grabbing; }
+</style>

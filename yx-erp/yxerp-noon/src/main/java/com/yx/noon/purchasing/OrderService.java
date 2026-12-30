@@ -2,14 +2,13 @@ package com.yx.noon.purchasing;
 
 import java.math.BigDecimal;
 import java.sql.PreparedStatement;
-import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 
 import com.yx.common.utils.SecurityUtils;
 import com.yx.framework.security.site.SiteAuthGuard;
@@ -43,7 +42,7 @@ public class OrderService
     static final String ENTITY = PurchasingAudit.ENTITY_ORDER;
 
     /** 采购单号由服务端生成，客户端传入的 orderNo 一律忽略。 */
-    private static final String ORDER_NO_PREFIX = "PO:";
+    private static final String ORDER_NO_PREFIX = "PO-";
     private static final int ORDER_NO_ATTEMPTS = 3;
 
     private static final RowMapper<OrderRow> MAPPER = (rs, i) -> new OrderRow(
@@ -372,12 +371,12 @@ public class OrderService
                 head.totalAmount(), head.status(), head.source(), head.sourceRefNo(), head.operatorId(), items, head.paidAmount(), head.createdAt());
     }
 
-    /** 服务端单号：PO:<SITE>:<yyyyMMdd>:<UUID8>，与 uk_pur_no 一起保证唯一。 */
+    /** 采购单号按业务日期生成，随机尾号冲突时由保存流程重试。 */
     private static String nextOrderNo(String siteCode)
     {
-        return ORDER_NO_PREFIX + siteCode + ":"
-                + LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE) + ":"
-                + UUID.randomUUID().toString().replace("-", "").substring(0, 8).toUpperCase(Locale.ROOT);
+        return ORDER_NO_PREFIX + siteCode + "-"
+                + PurchasingAudit.now().toLocalDate().format(DateTimeFormatter.BASIC_ISO_DATE) + "-"
+                + ThreadLocalRandom.current().nextInt(1000, 10000);
     }
 
     private static BigDecimal paidAmount(BigDecimal amount)

@@ -37,6 +37,8 @@ public class InventoryBookAsnSource {
             try {
                 JsonNode doc=json.readTree(Objects.toString(asn.get("items_json"),"null"));
                 if(doc==null || !doc.path("declaredSinglePage").asBoolean(false)) throw new IllegalArgumentException("申报明细未确认完整");
+                int unidentified = AsnGrnClassifier.unidentifiedQty(doc.path("received"));
+                if (unidentified > 0) issues.add(new Issue(nr, "无法识别的拒收件未计入库存：" + unidentified + " 件"));
                 var confirmed = json.readValue(asn.get("confirmed_rows").toString(),
                         new com.fasterxml.jackson.core.type.TypeReference<List<AsnInventoryConfirmation.Line>>() {});
                 Map<List<String>, Integer> remaining = new HashMap<>();

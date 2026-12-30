@@ -6,3 +6,5 @@ export const firstLegOrders = id => request({ url: `${base}/${id}/orders`, metho
 export const getFirstLeg = id => request({ url: `${base}/${id}/detail`, method: 'get' })
 export const changeFirstLeg = (id, action) => request({ url: `${base}/${id}/${action}`, method: 'post' })
 export const updateFirstLeg = (id, data) => request({ url: `${base}/${id}/update`, method: 'post', data })
+export const savePacking = (id, data) => request({ url: `${base}/${id}/packing`, method: 'post', data })
+export const availableFirstLegOrders = id => request({ url: `${base}/${id}/available-orders`, method: 'get' })

@@ -40,9 +40,10 @@
         </el-select>
       </el-form-item>
       <el-form-item v-if="book && isNoonReceived">
+        <el-checkbox v-hasPermi="['noon:inventory:ledger:list']" v-model="positiveLossOnly" :disabled="exporting" style="margin-right:12px">仅导出净丢失大于 0</el-checkbox>
         <el-button v-hasPermi="['noon:inventory:ledger:list']" icon="Download" :loading="exporting"
           :disabled="!selectedRunId || snapshotLoadingValues || !snapshotReady || !!updatingStock || loading"
-          title="按所选快照导出整仓差异和单据明细，不受搜索和分页影响" @click="exportDifferences">下载差异报告</el-button>
+          title="按所选快照及左侧勾选条件导出差异和单据明细，不受搜索和分页影响" @click="exportDifferences">下载差异报告</el-button>
       </el-form-item>
     </el-form>
     <el-alert v-if="lossData" :title="lossData.note + ' 未解释差异 = 快照时应有量 − 快照合计 − 净丢失，仅供核查。'" type="info" :closable="false" />
@@ -94,6 +95,7 @@ const { proxy } = getCurrentInstance()
 const warehouse = ref(null)
 const book = ref(null)
 const exporting = ref(false)
+const positiveLossOnly = ref(false)
 const lossData = ref(null), reasonFilter = ref('')
 
 async function exportDifferences() {
@@ -101,8 +103,8 @@ async function exportDifferences() {
   exporting.value = true
   try {
     const id = book.value.book_id
-    await download(`/noon/inventory/books/${id}/differences.xlsx`, { snapshotId: selectedRunId.value },
-      `Noon-FBN-${warehouse.value.siteCode}-${id}-snapshot-${selectedRunId.value}.xlsx`, { timeout: 90000 })
+    await download(`/noon/inventory/books/${id}/differences.xlsx`, { snapshotId: selectedRunId.value, positiveLossOnly: positiveLossOnly.value },
+      `Noon-FBN-${warehouse.value.siteCode}-${id}-snapshot-${selectedRunId.value}${positiveLossOnly.value ? "-positive-loss" : ""}.xlsx`, { timeout: 90000 })
   } finally {
     exporting.value = false
   }

@@ -13,7 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class AsnInventoryConfirmation {
     public record Line(String partnerSku, String sku, int declared, int received, int confirmed) {}
     public record Request(String siteCode, String platformAsnNr, String evidence, List<Line> lines, Boolean bulk) {}
-    public record Detail(String evidence, boolean confirmed, List<Line> lines) {}
+    public record Detail(String evidence, boolean confirmed, List<Line> lines, int unidentifiedQty) {}
     private final JdbcTemplate jdbc;
     private final SiteAuthGuard guard;
     private final ObjectMapper json = new ObjectMapper();
@@ -36,6 +36,7 @@ public class AsnInventoryConfirmation {
         if (!Objects.equals(detail.evidence(), request.evidence()) || detail.lines().size() != request.lines().size())
             throw new IllegalArgumentException("平台明细已变化，请重新打开确认");
         boolean bulk = Boolean.TRUE.equals(request.bulk());
+        if (bulk && detail.unidentifiedQty() > 0) throw new IllegalArgumentException("存在无法识别的拒收件，请单独核对");
         if (bulk && detail.confirmed()) throw new IllegalArgumentException("该 ASN 已确认，请单独修改");
         if (bulk && (row.get("expected_qty") == null
                 || !row.get("expected_qty").equals(row.get("qty_received"))))
@@ -82,7 +83,7 @@ public class AsnInventoryConfirmation {
                     if (item.declared() == 0 && item.rejected() > 0 && keys.add(List.of(item.partnerSku(), item.sku())))
                         lines.add(new Line(item.partnerSku(), item.sku(), 0, 0, 0));
             }
-            return new Detail(AsnReceiptReviewService.sha256(saved + snapshot), true, lines);
+            return new Detail(AsnReceiptReviewService.sha256(saved + snapshot), true, lines, AsnGrnClassifier.unidentifiedQty(doc.path("received")));
         }
         if (!"ASN_STATUS_INBOUNDED".equals(row.get("status"))) throw new IllegalArgumentException("仅已入仓 ASN 可以确认");
         String raw = Objects.toString(row.get("items_json"), "{}");
@@ -90,6 +91,6 @@ public class AsnInventoryConfirmation {
         if (!doc.path("declaredSinglePage").asBoolean()) throw new IllegalArgumentException("请先获取完整申报和实收明细");
         var lines = AsnGrnClassifier.classifyForInventoryBook(doc.get("declared"), doc.get("received")).stream()
                 .map(item -> new Line(item.partnerSku(), item.sku(), item.declared(), item.received(), item.received())).toList();
-        return new Detail(AsnReceiptReviewService.sha256(raw), false, lines);
+        return new Detail(AsnReceiptReviewService.sha256(raw), false, lines, AsnGrnClassifier.unidentifiedQty(doc.path("received")));
     }
 }

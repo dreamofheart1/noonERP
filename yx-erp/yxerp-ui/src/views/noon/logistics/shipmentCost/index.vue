@@ -27,10 +27,17 @@
     </el-table>
     <pagination v-show="firstLegTotal > 0" :total="firstLegTotal" v-model:page="firstLegPage" v-model:limit="firstLegLimit" @update:limit="firstLegPage = 1" @pagination="loadFirstLegs" />
   <el-dialog :title="firstLegEditId ? '修改头程信息' : '新建头程运输单'" v-model="firstLegOpen" width="650px" append-to-body>
-    <el-alert :title="firstLegEditId ? '可补填运费、承运商和运单号，不改变运输状态或关联采购单。' : '创建后先保存为待发运；实际发货时再确认发运。一个采购单只能加入一个头程。'" type="info" :closable="false" />
+    <el-alert :title="canEditOrders ? '可追加同站点已确认且未加入其他头程的采购单，至少保留一张。移除已装箱的采购单前，请先移出对应商品。' : firstLegEditId ? '可补填运费、承运商和运单号，关联采购单只读。' : '创建后先保存为待发运；实际发货时再确认发运。一个采购单只能加入一个头程。'" type="info" :closable="false" />
     <el-form label-width="100px" style="margin-top:16px">
       <el-form-item label="站点">{{ firstLegForm.siteCode }}</el-form-item>
-      <el-form-item label="采购单"><div>{{ firstLegOrderLabels.join('、') }}</div></el-form-item>
+      <el-form-item label="采购单">
+        <el-select v-if="canEditOrders" v-model="firstLegForm.poIds" multiple filterable
+                   :multiple-limit="100" :disabled="firstLegSaving" style="width:100%" placeholder="搜索并选择采购单">
+          <el-option v-for="po in orderChoices" :key="po.id" :label="po.order_no" :value="po.id" />
+        </el-select>
+        <div v-else>{{ firstLegOrderLabels.join('、') }}</div>
+        <span v-if="canEditOrders" class="order-hint">已选 {{ firstLegForm.poIds.length }} 单，点击输入框追加，点 × 移除关联</span>
+      </el-form-item>
       <el-form-item label="承运商"><el-input v-model="firstLegForm.carrier" maxlength="128" /></el-form-item>
       <el-form-item label="运单号"><el-input v-model="firstLegForm.trackingNo" maxlength="128" /></el-form-item>
       <el-form-item label="运费"><el-input-number v-model="firstLegForm.freightAmount" :min="0" :precision="2" /><el-select v-model="firstLegForm.currency" style="width:110px;margin-left:10px"><el-option v-for="c in ['CNY','AED','SAR','USD']" :key="c" :label="c" :value="c" /></el-select></el-form-item>
@@ -49,6 +56,8 @@ import { useSiteScope } from "@/composables/useSiteScope"
 import { ref, reactive, getCurrentInstance, watch, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { createFirstLeg, listFirstLeg, firstLegOrders, changeFirstLeg, updateFirstLeg } from '@/api/noon/logistics/firstLeg'
+import { checkPermi } from '@/utils/permission'
+import { availableFirstLegOrders } from '@/api/noon/logistics/firstLeg'
 import { getOrder } from '@/api/noon/purchasing/order'
 
 const { proxy } = getCurrentInstance()
@@ -58,6 +67,9 @@ const firstLegPage = ref(1), firstLegLimit = ref(10), firstLegTotal = ref(0)
 const showSearch = ref(true)
 const filters = reactive({ shipmentNo: '', trackingNo: '', status: '' })
 const firstLegEditId = ref(null), firstLegDetailOpen = ref(false), firstLegOrderRows = ref([]), firstLegOrderLabels = ref([])
+const canEditOrders = ref(false)
+const originalPoIds = ref([])
+const orderChoices = ref([])
 const firstLegForm = reactive({ siteCode: null, poIds: [], freightAmount: null, currency: 'CNY', carrier: '', trackingNo: '', remark: '' })
 const { siteStore, siteFilter } = useSiteScope(() => { firstLegPage.value = 1; loadFirstLegs() })
 let loadSequence = 0
@@ -82,6 +94,7 @@ async function openFirstLegFromRoute() {
     const result = await Promise.all(ids.map(id => getOrder(id)))
     const orders = result.map(r => r.data)
     if (orders.some(o => !o || o.siteCode !== site)) throw new Error('采购单站点不一致或无法读取')
+    canEditOrders.value = false
     firstLegEditId.value = null
     Object.assign(firstLegForm, { siteCode: site, poIds: ids, freightAmount: null, currency: 'CNY', carrier: '', trackingNo: '', remark: '' })
     firstLegOrderLabels.value = orders.map(o => o.orderNo)
@@ -93,11 +106,20 @@ async function openFirstLegFromRoute() {
   finally { openingFirstLeg = false }
 }
 async function saveFirstLeg() {
+  if (canEditOrders.value && !firstLegForm.poIds.length) {
+    proxy.$modal.msgWarning('请至少保留一张采购单')
+    return
+  }
   firstLegSaving.value = true
   try {
     if (firstLegEditId.value) {
       const { freightAmount, currency, carrier, trackingNo, remark } = firstLegForm
-      await updateFirstLeg(firstLegEditId.value, { freightAmount, currency, carrier, trackingNo, remark })
+      const data = { freightAmount, currency, carrier, trackingNo, remark }
+      if (canEditOrders.value) {
+        data.poIds = [...firstLegForm.poIds]
+        data.originalPoIds = [...originalPoIds.value]
+      }
+      await updateFirstLeg(firstLegEditId.value, data)
       proxy.$modal.msgSuccess('头程信息已更新')
     } else { await createFirstLeg({ ...firstLegForm }); proxy.$modal.msgSuccess('头程单已创建，请在实际发运后确认发运') }
     firstLegOpen.value = false; loadFirstLegs()
@@ -105,10 +127,17 @@ async function saveFirstLeg() {
   finally { firstLegSaving.value = false }
 }
 async function editFirstLeg(row) {
-  const res = await firstLegOrders(row.id)
+  const editable = row.status === 'DRAFT' && checkPermi(['noon:purchasing:order:list'])
+  const [res, available] = await Promise.all([
+    firstLegOrders(row.id),
+    editable ? availableFirstLegOrders(row.id) : null
+  ])
+  canEditOrders.value = editable
+  originalPoIds.value = (res.data || []).map(po => po.id)
+  orderChoices.value = [...(res.data || []), ...(available?.data || [])]
   firstLegEditId.value = row.id
   firstLegOrderLabels.value = (res.data || []).map(o => o.order_no)
-  Object.assign(firstLegForm, { siteCode: row.site_code, poIds: [], freightAmount: row.freight_amount == null ? null : Number(row.freight_amount), currency: row.currency, carrier: row.carrier || '', trackingNo: row.tracking_no || '', remark: row.remark || '' })
+  Object.assign(firstLegForm, { siteCode: row.site_code, poIds: [...originalPoIds.value], freightAmount: row.freight_amount == null ? null : Number(row.freight_amount), currency: row.currency, carrier: row.carrier || '', trackingNo: row.tracking_no || '', remark: row.remark || '' })
   firstLegOpen.value = true
 }
 async function showFirstLegOrders(row) { const res = await firstLegOrders(row.id); firstLegOrderRows.value = res.data || []; firstLegDetailOpen.value = true }
@@ -120,3 +149,7 @@ watch(() => [route.path, route.query.firstLegPoIds, route.query.firstLegSite], o
 onMounted(openFirstLegFromRoute)
 loadFirstLegs()
 </script>
+
+<style scoped>
+.order-hint { color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.8; }
+</style>

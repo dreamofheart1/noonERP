@@ -218,7 +218,7 @@ class PurchasingServiceTest
                 "CNY 成本 = Σ(qty × unit_price × 1)");
         assertEquals(2, orderService.get(cny).items().size());
         assertEquals("DRAFT", orderService.get(cny).status());
-        assertTrue(orderService.get(cny).orderNo().startsWith("PO:AE:"),
+        assertTrue(orderService.get(cny).orderNo().matches("PO-AE-[0-9]{8}-[0-9]{4}"),
                 "采购单号由服务端生成: " + orderService.get(cny).orderNo());
 
         // 供应商可选：可空建单并可确认

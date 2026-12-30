@@ -59,9 +59,9 @@ public class InventoryBookService {
     }
 
     @Transactional(readOnly = true)
-    public byte[] differences(long id, long snapshotId) throws java.io.IOException {
+    public byte[] differences(long id, long snapshotId, boolean positiveLossOnly) throws java.io.IOException {
         var data=book(id,false);
-        return InventoryDifferenceReport.export(jdbc,data,snapshotId,asOf(data,snapshotId));
+        return InventoryDifferenceReport.export(jdbc,data,snapshotId,asOf(data,snapshotId),positiveLossOnly);
     }
 
     @Transactional(readOnly = true)
